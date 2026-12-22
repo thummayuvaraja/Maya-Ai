@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer iris glow -->
+    <path
+        android:pathData="M54,28 A26,26 0 1,1 53.99,28 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="54"
+                android:centerY="54"
+                android:gradientRadius="26">
+                <item android:color="#FF1E0308" android:offset="0" />
+                <item android:color="#FFFF1E3C" android:offset="0.72" />
+                <item android:color="#FF550512" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Crisp ring -->
+    <path
+        android:pathData="M54,28 A26,26 0 1,1 53.99,28 Z"
+        android:strokeWidth="1.8"
+        android:strokeColor="#FF05060B"
+        android:fillColor="#00000000" />
+    <!-- Precision optical orbital arc -->
+    <path
+        android:pathData="M54,20 A34,34 0 0,1 83.4,37"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round"
+        android:strokeColor="#AAFF1E3C"
+        android:fillColor="#00000000" />
+    <!-- Center crimson pupil -->
+    <path
+        android:pathData="M54,48 A6,6 0 1,1 53.99,48 Z"
+        android:fillColor="#FF05060A" />
+    <!-- Three-blade geometric iris accent -->
+    <path
+        android:pathData="M54,54 C54,41 59,32 54,27 C49,32 54,41 54,54 Z"
+        android:fillColor="#FF05060A" />
+    <path
+        android:pathData="M54,54 C65.2,60.5 75.5,60.8 77.4,54 C70.5,52.2 63,53.5 54,54 Z"
+        android:fillColor="#FF05060A" />
+    <path
+        android:pathData="M54,54 C42.8,60.5 32.5,60.8 30.6,54 C37.5,52.2 45,53.5 54,54 Z"
+        android:fillColor="#FF05060A" />
+    <path
+        android:pathData="M54,50 A4,4 0 1,1 53.99,50 Z"
+        android:fillColor="#FFFF1E3C" />
+    <path
+        android:pathData="M54,52 A2,2 0 1,1 53.99,52 Z"
+        android:fillColor="#FF05060A" />
+</vector>
