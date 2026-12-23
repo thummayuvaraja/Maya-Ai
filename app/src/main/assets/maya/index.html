@@ -1,0 +1,3867 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>MAYA</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Michroma&family=Space+Grotesk:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #020307;
+    --accent: #38e1ff;
+    --accent-soft: rgba(56, 225, 255, 0.16);
+    --accent-glow: rgba(56, 225, 255, 0.58);
+    --core-dark: #03151e;
+    --glass: rgba(10, 14, 24, 0.65);
+    --glass-border: rgba(255, 255, 255, 0.10);
+    --text: #f4f7ff;
+    --muted: rgba(200, 212, 240, 0.56);
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
+    user-select: none;
+  }
+
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(circle at 50% 48%, var(--accent-soft) 0%, rgba(4, 6, 14, 0.48) 38%, var(--bg) 74%);
+    transition: background 0.7s ease;
+    z-index: 0;
+  }
+
+  .vignette {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    box-shadow: inset 0 0 150px rgba(0, 0, 0, 0.94);
+    z-index: 0;
+  }
+
+  .particle-canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  .shell {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: max(18px, env(safe-area-inset-top)) 20px max(18px, env(safe-area-inset-bottom));
+  }
+
+  /* Minimal topbar */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .wordmark {
+    font-family: "Michroma", sans-serif;
+    font-size: 14px;
+    letter-spacing: 0.34em;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-shadow: 0 0 18px var(--accent-glow);
+    cursor: pointer;
+    padding-left: 42px; /* safe space away from preview close button */
+  }
+
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--accent), 0 0 22px var(--accent);
+    transition: background 0.5s ease, box-shadow 0.5s ease;
+  }
+
+  .menu-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 1px solid var(--glass-border);
+    background: rgba(255, 255, 255, 0.03);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    transition: border-color 0.25s ease, transform 0.2s ease;
+  }
+  .menu-btn:active { transform: scale(0.92); }
+  .menu-btn:hover { border-color: var(--accent); }
+  .menu-line {
+    width: 16px;
+    height: 1.5px;
+    border-radius: 2px;
+    background: var(--text);
+  }
+
+  /* Center Stage */
+  .stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    perspective: 900px;
+    min-height: 0;
+  }
+
+  .core-holder {
+    position: relative;
+    width: min(78vw, 330px);
+    height: min(78vw, 330px);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transform-style: preserve-3d;
+    transition: transform 0.22s ease-out;
+  }
+
+  .bloom {
+    position: absolute;
+    inset: 8%;
+    border-radius: 50%;
+    background: radial-gradient(circle, var(--accent) 0%, var(--accent-soft) 45%, transparent 72%);
+    filter: blur(38px);
+    opacity: 0.6;
+    animation: breathe 4s ease-in-out infinite;
+    transition: background 0.6s ease, opacity 0.4s ease;
+    pointer-events: none;
+  }
+
+  /* Subtle cinematic pulse ring on morph */
+  .shockwave {
+    position: absolute;
+    inset: 14%;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    opacity: 0;
+    transform: scale(0.7);
+    pointer-events: none;
+  }
+  .shockwave.fire {
+    animation: waveOut 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+  @keyframes waveOut {
+    0% { opacity: 0.9; transform: scale(0.62); }
+    100% { opacity: 0; transform: scale(1.65); }
+  }
+
+  .core-svg {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    filter: drop-shadow(0 0 22px var(--accent-glow)) drop-shadow(0 0 58px var(--accent-soft));
+    transition: filter 0.5s ease;
+  }
+
+  /* Cinematic entrance directly into Three-Tomoe Sharingan */
+  body.entering .core-svg .enter-outer {
+    opacity: 0;
+    transform: scale(1.5) rotate(-90deg);
+  }
+  body.entering .core-svg .enter-iris {
+    opacity: 0;
+    transform: scale(0.28) rotate(-200deg);
+  }
+  .enter-outer, .enter-iris {
+    transform-origin: 200px 200px;
+    transition: opacity 0.95s ease, transform 1.25s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .spin-cw { transform-origin: 200px 200px; animation: rotCW 24s linear infinite; }
+  .spin-ccw { transform-origin: 200px 200px; animation: rotCCW 17s linear infinite; }
+
+  /* Two pure optical states: Sharingan (default) & Mangekyo */
+  .tomoe-spin {
+    transform-origin: 200px 200px;
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+    transition: opacity 0.45s ease, transform 0.85s cubic-bezier(0.16, 1, 0.3, 1);
+    animation: rotCW 18s linear infinite;
+  }
+  .mangekyo-layer {
+    transform-origin: 200px 200px;
+    opacity: 0;
+    transform: scale(0.3) rotate(-180deg);
+    transition: opacity 0.45s ease, transform 0.85s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  body[data-shape="mangekyo"] .tomoe-spin {
+    opacity: 0;
+    transform: scale(1.55) rotate(220deg);
+  }
+  body[data-shape="mangekyo"] .mangekyo-layer {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+  body[data-shape="mangekyo"] .mangekyo-blades {
+    transform-origin: 200px 200px;
+    animation: rotCW 11s linear infinite;
+  }
+
+  body.speaking .bloom { opacity: 0.95; animation: voiceBloom 0.45s ease-in-out infinite alternate; }
+  body.speaking .core-holder { transform: scale(1.045); }
+  body.listening .bloom { opacity: 0.82; }
+
+  @keyframes rotCW { to { transform: rotate(360deg); } }
+  @keyframes rotCCW { to { transform: rotate(-360deg); } }
+  @keyframes breathe {
+    0%, 100% { transform: scale(0.95); opacity: 0.48; }
+    50% { transform: scale(1.08); opacity: 0.72; }
+  }
+  @keyframes voiceBloom {
+    from { transform: scale(0.98); opacity: 0.65; }
+    to { transform: scale(1.18); opacity: 0.98; }
+  }
+
+  .response-whisper {
+    margin-top: 22px;
+    width: min(86vw, 360px);
+    height: 64px; /* strictly 3 lines max */
+    overflow: hidden;
+    text-align: center;
+    font-size: 13.5px;
+    line-height: 1.56;
+    color: rgba(244, 247, 255, 0.92);
+    text-shadow: 0 2px 16px rgba(0, 0, 0, 0.94);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 26%, black 100%);
+    mask-image: linear-gradient(to bottom, transparent 0%, black 26%, black 100%);
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.35s ease, transform 0.35s ease;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  .response-whisper.show { opacity: 1; transform: translateY(0); }
+
+  /* Phase 2: Floating Camera Vision Pip + On-Demand Explainer Card */
+  .cam-pip {
+    position: fixed;
+    top: max(68px, calc(env(safe-area-inset-top) + 54px));
+    right: 18px;
+    width: 112px;
+    height: 150px;
+    border-radius: 18px;
+    overflow: hidden;
+    border: 1.5px solid var(--accent);
+    box-shadow: 0 0 24px var(--accent-soft);
+    background: #000;
+    z-index: 25;
+    display: none;
+  }
+  .cam-pip.open { display: block; }
+  .cam-pip video { width: 100%; height: 100%; object-fit: cover; }
+  .cam-close {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(0,0,0,0.68);
+    color: #fff;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .board-card {
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    bottom: max(90px, calc(env(safe-area-inset-bottom) + 78px));
+    max-width: 420px;
+    margin: 0 auto;
+    z-index: 24;
+    border-radius: 20px;
+    background: rgba(8, 11, 22, 0.90);
+    border: 1px solid var(--accent);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    padding: 14px 16px;
+    box-shadow: 0 14px 48px rgba(0,0,0,0.7), 0 0 28px var(--accent-soft);
+    display: none;
+  }
+  .board-card.open { display: block; animation: boardRise 0.35s cubic-bezier(0.16, 1, 0.3, 1); }
+  @keyframes boardRise { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+  .board-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .board-title { font-family: "Michroma", sans-serif; font-size: 10.5px; letter-spacing: 0.16em; color: var(--accent); }
+  .board-step {
+    font-size: 12.8px;
+    line-height: 1.45;
+    padding: 7px 10px;
+    border-radius: 10px;
+    background: rgba(255,255,255,0.045);
+    border: 1px solid rgba(255,255,255,0.07);
+    margin-bottom: 6px;
+  }
+  .dot.connecting {
+    animation: dotPulse 0.7s ease-in-out infinite alternate;
+  }
+  @keyframes dotPulse {
+    from { opacity: 0.35; transform: scale(0.8); }
+    to { opacity: 1; transform: scale(1.35); }
+  }
+
+  /* Slim bottom voice/command capsule */
+  .dock { display: flex; justify-content: center; }
+  .capsule {
+    width: min(100%, 420px);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 6px 6px 16px;
+    border-radius: 999px;
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.55);
+  }
+  .capsule:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 24px var(--accent-soft), 0 10px 40px rgba(0, 0, 0, 0.65);
+  }
+  .capsule input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 14px;
+    outline: none;
+  }
+  .capsule input::placeholder { color: var(--muted); }
+
+  .c-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    border: none;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: transform 0.16s ease, background 0.25s ease, box-shadow 0.25s ease;
+  }
+  .c-btn:active { transform: scale(0.92); }
+  .c-btn.mic { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+  .c-btn.mic.active { background: var(--accent); color: #02040a; box-shadow: 0 0 18px var(--accent-glow); }
+  .c-btn.send { background: var(--accent); color: #02040a; }
+
+  /* Minimal Slide-Over Drawer (Voices + Memory Button only!) */
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: rgba(0, 0, 0, 0.66);
+    backdrop-filter: blur(8px);
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.3s ease, visibility 0.3s ease;
+  }
+  .drawer-backdrop.open { opacity: 1; visibility: visible; }
+
+  .drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(82vw, 310px);
+    z-index: 31;
+    background: rgba(8, 11, 20, 0.95);
+    border-left: 1px solid var(--glass-border);
+    backdrop-filter: blur(26px);
+    padding: max(22px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+    transform: translateX(100%);
+    transition: transform 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .drawer.open { transform: translateX(0); }
+
+  .drawer-head { display: flex; align-items: center; justify-content: space-between; }
+  .drawer-title {
+    font-family: "Michroma", sans-serif;
+    font-size: 11px;
+    letter-spacing: 0.24em;
+    color: var(--accent);
+  }
+  .close-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 1px solid var(--glass-border);
+    background: transparent;
+    color: var(--text);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+
+  .d-group { display: flex; flex-direction: column; gap: 10px; }
+  .d-label { font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+  .voice-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .v-chip {
+    padding: 11px;
+    border-radius: 12px;
+    border: 1px solid var(--glass-border);
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .v-chip.active { border-color: var(--accent); background: var(--accent-soft); }
+
+  .menu-action {
+    width: 100%;
+    padding: 13px 14px;
+    border-radius: 14px;
+    border: 1px solid var(--glass-border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 13.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+  }
+  .menu-action:hover { border-color: var(--accent); }
+
+  /* Modal (used for One-Time API Key Setup & Auto-Written Memory View) */
+  .modal-bg {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgba(2, 3, 8, 0.82);
+    backdrop-filter: blur(12px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    width: min(100%, 340px);
+    border-radius: 22px;
+    background: #0b0f1d;
+    border: 1px solid var(--glass-border);
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-height: 76vh;
+    overflow-y: auto;
+  }
+  .d-input {
+    width: 100%;
+    border-radius: 12px;
+    border: 1px solid var(--glass-border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text);
+    padding: 12px 13px;
+    font-family: inherit;
+    font-size: 13px;
+    outline: none;
+  }
+  .d-input:focus { border-color: var(--accent); }
+  .primary-btn {
+    width: 100%;
+    padding: 12px;
+    border-radius: 12px;
+    border: none;
+    background: var(--accent);
+    color: #02040a;
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mem-sentence {
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  .core-holder.bursting {
+    animation: coreBurst 0.85s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  @keyframes coreBurst {
+    0% { transform: scale(1) rotate(0deg); }
+    22% { transform: scale(1.12) rotate(120deg); }
+    100% { transform: scale(1) rotate(360deg); }
+  }
+  .shockwave-2 {
+    position: absolute;
+    inset: 14%;
+    border-radius: 50%;
+    border: 1.8px solid #fff;
+    opacity: 0;
+    transform: scale(0.55);
+    pointer-events: none;
+  }
+  .shockwave-2.fire {
+    animation: waveOut2 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+  @keyframes waveOut2 {
+    0% { opacity: 0.72; transform: scale(0.52); }
+    100% { opacity: 0; transform: scale(1.42); }
+  }
+
+  /* Phase 3: Floating Capsule Mode (Android overlay preview) */
+  body.capsule-mode .shell {
+    justify-content: flex-start;
+    align-items: center;
+    padding-top: max(22px, env(safe-area-inset-top));
+  }
+  body.capsule-mode .stage {
+    flex: 0 0 auto;
+    margin-top: 12px;
+  }
+  body.capsule-mode .core-holder {
+    width: 78px !important;
+    height: 78px !important;
+  }
+  body.capsule-mode .response-whisper {
+    margin-top: 10px;
+    height: 44px;
+    font-size: 12.5px;
+  }
+  body.capsule-mode .dock {
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    bottom: max(18px, env(safe-area-inset-bottom));
+  }
+
+  /* Phase 3: Action / Scam Radar Card */
+  .action-card {
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    bottom: max(92px, calc(env(safe-area-inset-bottom) + 80px));
+    max-width: 420px;
+    margin: 0 auto;
+    z-index: 26;
+    border-radius: 20px;
+    background: rgba(9, 12, 22, 0.94);
+    border: 1px solid var(--accent);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    padding: 14px 16px;
+    box-shadow: 0 14px 48px rgba(0,0,0,0.72), 0 0 26px var(--accent-soft);
+    display: none;
+  }
+  .action-card.open { display: block; animation: boardRise 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
+  .action-card.risk-high { border-color: #ef4444; box-shadow: 0 14px 48px rgba(0,0,0,0.72), 0 0 28px rgba(239,68,68,0.35); }
+  .action-badge {
+    font-family: "Michroma", sans-serif;
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    color: var(--accent);
+  }
+  .action-card.risk-high .action-badge { color: #f87171; }
+  .action-body { font-size: 13px; line-height: 1.45; margin: 8px 0 12px; color: var(--text); }
+  .action-btns { display: flex; gap: 8px; }
+  .a-btn {
+    flex: 1;
+    padding: 9px 12px;
+    border-radius: 11px;
+    border: 1px solid var(--glass-border);
+    background: rgba(255,255,255,0.06);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .a-btn.go { background: var(--accent); color: #02040a; border-color: transparent; }
+  .cam-flip {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(0,0,0,0.68);
+    color: #fff;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .cam-pip video.selfie { transform: scaleX(-1); }
+  .board-card.white-board {
+    background: #f8fafc;
+    color: #0f172a;
+    border-color: rgba(15, 23, 42, 0.16);
+  }
+  .board-card.white-board .board-title { color: #0f172a; }
+  .board-card.white-board .board-step {
+    background: #ffffff;
+    color: #0f172a;
+    border-color: rgba(15, 23, 42, 0.12);
+  }
+  .board-card.white-board .close-btn { color: #0f172a; border-color: rgba(15,23,42,0.2); }
+  .board-arrow { text-align: center; font-size: 12px; opacity: 0.7; margin: -3px 0 3px; }
+
+  /* Custom Multi-Color / Rainbow aura mode */
+  body.theme-rainbow .bloom {
+    background: conic-gradient(from 0deg, #ff1e3c, #facc15, #22c55e, #38e1ff, #a855f7, #f472b6, #ff1e3c);
+    animation: rainbowSpin 5s linear infinite;
+  }
+  body.theme-rainbow .core-svg {
+    animation: hueCycle 4.5s linear infinite;
+  }
+  @keyframes hueCycle {
+    from { filter: hue-rotate(0deg) drop-shadow(0 0 26px rgba(255,30,60,0.65)); }
+    to { filter: hue-rotate(360deg) drop-shadow(0 0 26px rgba(56,225,255,0.65)); }
+  }
+  @keyframes rainbowSpin {
+    from { transform: rotate(0deg) scale(1.05); }
+    to { transform: rotate(360deg) scale(1.05); }
+  }
+
+  /* Interactive Drawable Teacher Whiteboard */
+  .wb-canvas-wrap {
+    width: 100%;
+    height: 220px;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid rgba(15, 23, 42, 0.14);
+    background: #ffffff;
+    touch-action: none;
+  }
+  .board-card:not(.white-board) .wb-canvas-wrap {
+    background: #070a14;
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+  #wbCanvas { width: 100%; height: 100%; display: block; }
+  .wb-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    flex-wrap: wrap;
+  }
+  .wb-tool-btn {
+    padding: 5px 9px;
+    border-radius: 8px;
+    border: 1px solid rgba(15, 23, 42, 0.18);
+    background: rgba(15, 23, 42, 0.06);
+    color: #0f172a;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .board-card:not(.white-board) .wb-tool-btn {
+    color: #f8fafc;
+    border-color: rgba(255,255,255,0.18);
+    background: rgba(255,255,255,0.08);
+  }
+  .wb-tool-btn.active {
+    background: var(--accent);
+    color: #02040a !important;
+    border-color: transparent;
+  }
+  .wb-color {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+  }
+  .wb-color.active { border-color: #0f172a; transform: scale(1.12); }
+
+  /* 3D Hologram Viewer (Earth Globe + Sequential 3D Layer Stack) */
+  .holo-card {
+    position: fixed;
+    left: 14px;
+    right: 14px;
+    top: max(68px, calc(env(safe-area-inset-top) + 54px));
+    max-width: 440px;
+    margin: 0 auto;
+    z-index: 27;
+    border-radius: 22px;
+    background: rgba(5, 8, 17, 0.92);
+    border: 1px solid var(--accent);
+    box-shadow: 0 18px 56px rgba(0,0,0,0.78), 0 0 32px var(--accent-soft);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    padding: 12px 14px 14px;
+    display: none;
+  }
+  .holo-card.open { display: block; animation: boardRise 0.36s cubic-bezier(0.16, 1, 0.3, 1); }
+  .holo-stage {
+    width: 100%;
+    height: 215px;
+    border-radius: 14px;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 50%, var(--accent-soft) 0%, #03050c 72%);
+    border: 1px solid rgba(255,255,255,0.08);
+    position: relative;
+  }
+  .holo-info {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(255,255,255,0.045);
+    border: 1px solid rgba(255,255,255,0.08);
+    font-size: 12.8px;
+    line-height: 1.45;
+  }
+  .holo-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .holo-chart-wrap {
+    position: relative;
+    height: 195px;
+    margin-top: 6px;
+  }
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body class="entering" data-shape="sharingan">
+
+<div class="backdrop"></div>
+<div class="vignette"></div>
+<canvas class="particle-canvas" id="particles"></canvas>
+
+<div class="shell">
+  <header class="topbar">
+    <div class="wordmark" id="wordmark">
+      <span class="dot"></span>
+      <span>MAYA</span>
+    </div>
+    <button class="menu-btn" id="menuBtn" aria-label="Menu">
+      <span class="menu-line"></span>
+      <span class="menu-line"></span>
+    </button>
+  </header>
+
+  <main class="stage">
+    <div class="core-holder" id="coreHolder" title="Tap to transform">
+      <div class="bloom"></div>
+      <div class="shockwave" id="shockwave"></div>
+      <div class="shockwave-2" id="shockwave2"></div>
+      <svg class="core-svg" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="irisGrad" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="#020308" />
+            <stop offset="30%" stop-color="var(--core-dark)" />
+            <stop offset="78%" stop-color="var(--accent)" />
+            <stop offset="100%" stop-color="#05070e" />
+          </radialGradient>
+        </defs>
+
+        <!-- Outer Gyroscopic Rings -->
+        <g class="enter-outer">
+          <g class="spin-cw">
+            <circle cx="200" cy="200" r="176" fill="none" stroke="var(--accent)" stroke-opacity="0.24" stroke-width="1" stroke-dasharray="3 11" />
+            <path d="M 200 18 A 182 182 0 0 1 356 109" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" opacity="0.86" />
+            <path d="M 200 382 A 182 182 0 0 1 44 291" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" opacity="0.86" />
+          </g>
+          <g class="spin-ccw">
+            <circle cx="200" cy="200" r="154" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="1.2" stroke-dasharray="34 22 4 22" />
+            <circle cx="200" cy="200" r="142" fill="none" stroke="var(--accent)" stroke-opacity="0.34" stroke-width="1.2" stroke-dasharray="10 18" />
+          </g>
+        </g>
+
+        <!-- Direct-Open Optical Core (Three-Tomoe Sharingan <-> Itachi Mangekyo) -->
+        <g class="enter-iris">
+          <circle cx="200" cy="200" r="118" fill="url(#irisGrad)" stroke="#05060b" stroke-width="5" />
+          <circle cx="200" cy="200" r="112" fill="none" stroke="rgba(255,255,255,0.20)" stroke-width="1.4" />
+
+          <!-- Three-Tomoe Sharingan (Default) -->
+          <g class="tomoe-spin">
+            <circle cx="200" cy="200" r="72" fill="none" stroke="#06070c" stroke-width="3.6" />
+            <g transform="translate(200,128) rotate(22)">
+              <circle cx="0" cy="0" r="12.5" fill="#06070c" />
+              <path d="M 0,-12.5 C 18.5,-10 22.5,6 10.5,16.5 C 14.5,5 8,-2 0,-2 Z" fill="#06070c" />
+            </g>
+            <g transform="rotate(120 200 200) translate(200,128) rotate(22)">
+              <circle cx="0" cy="0" r="12.5" fill="#06070c" />
+              <path d="M 0,-12.5 C 18.5,-10 22.5,6 10.5,16.5 C 14.5,5 8,-2 0,-2 Z" fill="#06070c" />
+            </g>
+            <g transform="rotate(240 200 200) translate(200,128) rotate(22)">
+              <circle cx="0" cy="0" r="12.5" fill="#06070c" />
+              <path d="M 0,-12.5 C 18.5,-10 22.5,6 10.5,16.5 C 14.5,5 8,-2 0,-2 Z" fill="#06070c" />
+            </g>
+            <circle cx="200" cy="200" r="22" fill="#06070c" />
+          </g>
+
+          <!-- Itachi Three-Bladed Mangekyo -->
+          <g class="mangekyo-layer">
+            <g class="mangekyo-blades">
+              <path d="M 200,200 C 200,144 224,102 200,80 C 176,102 200,144 200,200 Z" fill="#05060a" />
+              <path d="M 200,200 C 200,144 224,102 200,80 C 176,102 200,144 200,200 Z" fill="#05060a" transform="rotate(120 200 200)" />
+              <path d="M 200,200 C 200,144 224,102 200,80 C 176,102 200,144 200,200 Z" fill="#05060a" transform="rotate(240 200 200)" />
+              <path d="M 200,124 C 240,134 268,174 262,216 C 244,174 222,158 200,162 Z" fill="#05060a" />
+              <path d="M 200,124 C 240,134 268,174 262,216 C 244,174 222,158 200,162 Z" fill="#05060a" transform="rotate(120 200 200)" />
+              <path d="M 200,124 C 240,134 268,174 262,216 C 244,174 222,158 200,162 Z" fill="#05060a" transform="rotate(240 200 200)" />
+            </g>
+            <circle cx="200" cy="200" r="19" fill="var(--accent)" />
+            <circle cx="200" cy="200" r="10" fill="#05060a" />
+          </g>
+
+          <!-- Pure bloom glow reacts behind wheel -->
+
+          <!-- Crisp Optical Gloss Reflection -->
+          <ellipse cx="164" cy="148" rx="20" ry="8" fill="rgba(255,255,255,0.28)" transform="rotate(-32 164 148)" />
+        </g>
+      </svg>
+    </div>
+
+    <div class="response-whisper" id="whisper"></div>
+  </main>
+
+  <footer class="dock">
+    <form class="capsule" id="cmdForm">
+      <input id="cmdInput" type="text" placeholder="Ask Maya..." autocomplete="off" />
+      <button type="button" class="c-btn mic" id="camBtn" aria-label="Camera">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+          <circle cx="12" cy="13" r="4"></circle>
+        </svg>
+      </button>
+      <button type="button" class="c-btn mic" id="micBtn" aria-label="Voice">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+          <path d="M5 11a7 7 0 0 0 14 0"></path>
+          <line x1="12" y1="18" x2="12" y2="21"></line>
+        </svg>
+      </button>
+      <button type="submit" class="c-btn send" aria-label="Send">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="19" x2="12" y2="5"></line>
+          <polyline points="5 12 12 5 19 12"></polyline>
+        </svg>
+      </button>
+    </form>
+  </footer>
+</div>
+
+<!-- Clean 2-Line Menu Drawer (NO SFX toggle, NO API input field, NO manual memory search box) -->
+<div class="drawer-backdrop" id="drawerBackdrop"></div>
+<aside class="drawer" id="drawer">
+  <div class="drawer-head">
+    <span class="drawer-title">MAYA</span>
+    <button class="close-btn" id="closeDrawer" aria-label="Close">✕</button>
+  </div>
+
+  <div class="d-group">
+    <span class="d-label">Female Voices</span>
+    <div class="voice-list" id="voiceList">
+      <button class="v-chip active" data-voice="Zephyr">Sam</button>
+      <button class="v-chip" data-voice="Leda">Aksa</button>
+      <button class="v-chip" data-voice="Aoede">Zoya</button>
+      <button class="v-chip" data-voice="Kore">Diya</button>
+    </div>
+  </div>
+
+  <div class="d-group">
+    <span class="d-label">Male Voices</span>
+    <div class="voice-list" id="maleVoiceList">
+      <button class="v-chip" data-voice="Puck">Aarav</button>
+      <button class="v-chip" data-voice="Orus">Kabir</button>
+      <button class="v-chip" data-voice="Fenrir">Rohan</button>
+      <button class="v-chip" data-voice="Charon">Veer</button>
+    </div>
+    <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+      <span style="font-size:10px;letter-spacing:0.14em;color:rgba(255,255,255,0.55);">VOICE PITCH</span>
+      <input id="pitchSlider" type="range" min="0.95" max="1.12" step="0.01" value="1.05" style="flex:1;accent-color:var(--accent);" />
+      <span id="pitchVal" style="font-size:11px;color:var(--text);min-width:34px;text-align:right;">1.05x</span>
+    </div>
+  </div>
+
+  <button class="menu-action" id="capsuleToggleBtn" type="button">
+    <span>Floating Capsule</span>
+    <span style="color:var(--muted);">→</span>
+  </button>
+
+  <button class="menu-action" id="openHistBtn" type="button">
+    <span>History</span>
+    <span style="color:var(--muted);">→</span>
+  </button>
+
+  <button class="menu-action" id="openMemBtn" type="button">
+    <span>Memory</span>
+    <span style="color:var(--muted);">→</span>
+  </button>
+
+  <button class="menu-action" id="resetKeyBtn" type="button" style="display:none;">
+    <span>Update Key</span>
+    <span style="color:var(--muted);">→</span>
+  </button>
+</aside>
+
+<!-- One-Time API Key Modal (auto-hides forever after saving!) -->
+<div class="modal-bg" id="keyModal">
+  <div class="modal">
+    <div class="drawer-head">
+      <span class="drawer-title">ACTIVATE MAYA</span>
+      <button class="close-btn" id="closeKeyModal" aria-label="Close">✕</button>
+    </div>
+    <input class="d-input" id="userNameInput" type="text" placeholder="Your name (so Maya calls you by name)" style="margin-bottom:10px;" />
+    <input class="d-input" id="keyInput" type="password" placeholder="Paste Gemini API key (AIza...)" />
+    <button class="primary-btn" id="saveKeyBtn">Activate</button>
+  </div>
+</div>
+
+<!-- Auto-Saved Memory Modal (sentences written automatically by Maya) -->
+
+<!-- Phase 2: Floating Live Camera PiP -->
+<div class="cam-pip" id="camPip">
+  <video id="camVideo" autoplay playsinline muted></video>
+  <button class="cam-flip" id="camFlip" type="button" aria-label="Switch Camera">↻</button>
+  <button class="cam-close" id="camClose" type="button" aria-label="Close Camera">✕</button>
+</div>
+<canvas id="camCanvas" width="512" height="512" style="display:none;"></canvas>
+
+<!-- Phase 2: On-Demand Floating Visual Explainer Card -->
+<div class="board-card" id="boardCard">
+  <div class="board-head">
+    <span class="board-title" id="boardTitle">EXPLAINER</span>
+    <div style="display:flex;gap:6px;align-items:center;">
+      <button class="close-btn" id="boardResizeBtn" type="button" style="width:26px;height:26px;font-size:11px;" title="Resize">⤢</button>
+      <button class="close-btn" id="boardThemeBtn" type="button" style="width:26px;height:26px;font-size:11px;" title="White/Dark">◐</button>
+      <button class="close-btn" id="boardClose" type="button" style="width:26px;height:26px;font-size:12px;">✕</button>
+    </div>
+  </div>
+  <div class="wb-canvas-wrap"><canvas id="wbCanvas" width="760" height="440"></canvas></div>
+  <div class="wb-tools">
+    <button class="wb-tool-btn active" id="wbPen" type="button">Pen</button>
+    <button class="wb-tool-btn" id="wbSketch" type="button">Sketch</button>
+    <button class="wb-tool-btn" id="wbEraser" type="button">Eraser</button>
+    <button class="wb-tool-btn" id="wbClear" type="button">Clear</button>
+    <input type="range" id="wbSize" min="2" max="18" value="4" style="width:62px;" title="Brush size" />
+    <span class="wb-color active" data-c="#0f172a" style="background:#0f172a;"></span>
+    <span class="wb-color" data-c="#e11d48" style="background:#e11d48;"></span>
+    <span class="wb-color" data-c="#0284c7" style="background:#0284c7;"></span>
+    <span class="wb-color" data-c="#16a34a" style="background:#16a34a;"></span>
+    <span class="wb-color" data-c="#d97706" style="background:#d97706;"></span>
+    <button class="wb-tool-btn" id="wbSave" type="button" style="margin-left:auto;">Save PNG</button>
+  </div>
+</div>
+
+<!-- Chat History Modal -->
+<div class="modal-bg" id="histModal">
+  <div class="modal">
+    <div class="drawer-head">
+      <span class="drawer-title">HISTORY</span>
+      <button class="close-btn" id="closeHistModal" aria-label="Close">✕</button>
+    </div>
+    <div id="histList" style="display:flex;flex-direction:column;gap:8px;"></div>
+  </div>
+</div>
+
+
+<!-- Phase 3: Action Execution / Safety Confirm / Scam Radar Card -->
+<div class="action-card" id="actionCard">
+  <div class="board-head">
+    <span class="action-badge" id="actionBadge">ACTION</span>
+    <button class="close-btn" id="actionClose" type="button" style="width:26px;height:26px;font-size:12px;">✕</button>
+  </div>
+  <div class="action-body" id="actionBody"></div>
+  <div class="action-btns" id="actionBtns"></div>
+</div>
+
+
+<!-- Phase 4: Holographic 3D Viewer (Earth Globe / Sequential 3D Architecture / Live Charts & Weather) -->
+<div class="holo-card" id="holoCard">
+  <div class="board-head">
+    <span class="action-badge" id="holoTitle">HOLOGRAM</span>
+    <button class="close-btn" id="holoClose" type="button" style="width:26px;height:26px;font-size:12px;">✕</button>
+  </div>
+  <div class="holo-stage" id="holoStage"></div>
+  <div class="holo-chart-wrap" id="holoChartWrap" style="display:none;"><canvas id="holoChart"></canvas></div>
+  <div class="holo-info" id="holoInfo"></div>
+  <div class="holo-nav" id="holoNav" style="display:none;">
+    <button class="a-btn" id="holoPrev" type="button">← Prev</button>
+    <span id="holoCounter" style="font-size:11.5px;color:var(--muted);">1 / 1</span>
+    <button class="a-btn go" id="holoNext" type="button">Next →</button>
+  </div>
+</div>
+
+<div class="modal-bg" id="memModal">
+  <div class="modal">
+    <div class="drawer-head">
+      <span class="drawer-title">MEMORY</span>
+      <button class="close-btn" id="closeMemModal" aria-label="Close">✕</button>
+    </div>
+    <div id="memSentences" style="display:flex;flex-direction:column;gap:8px;"></div>
+    <div style="display:flex;gap:8px;margin-top:6px;">
+      <button class="a-btn" id="exportMemBtn" type="button">Export Backup</button>
+      <button class="a-btn go" id="importMemBtn" type="button">Import</button>
+      <input type="file" id="importMemFile" accept=".json" style="display:none;" />
+    </div>
+  </div>
+</div>
+
+<script>
+  const THEMES = {
+    cyan:   { a: "#38e1ff", soft: "rgba(56,225,255,0.16)", glow: "rgba(56,225,255,0.58)", dark: "#03151e" },
+    blue:   { a: "#3b82f6", soft: "rgba(59,130,246,0.18)", glow: "rgba(59,130,246,0.58)", dark: "#040f26" },
+    red:    { a: "#ff1e3c", soft: "rgba(255,30,60,0.22)",  glow: "rgba(255,30,60,0.62)",  dark: "#260309" },
+    crimson:{ a: "#ff1e3c", soft: "rgba(255,30,60,0.22)",  glow: "rgba(255,30,60,0.62)",  dark: "#260309" },
+    yellow: { a: "#facc15", soft: "rgba(250,204,21,0.19)", glow: "rgba(250,204,21,0.55)", dark: "#241902" },
+    gold:   { a: "#fbbf24", soft: "rgba(251,191,36,0.19)", glow: "rgba(251,191,36,0.55)", dark: "#241702" },
+    purple: { a: "#a855f7", soft: "rgba(168,85,247,0.20)", glow: "rgba(168,85,247,0.58)", dark: "#170626" },
+    violet: { a: "#a855f7", soft: "rgba(168,85,247,0.20)", glow: "rgba(168,85,247,0.58)", dark: "#170626" },
+    green:  { a: "#22c55e", soft: "rgba(34,197,94,0.18)",  glow: "rgba(34,197,94,0.54)",  dark: "#031e10" },
+    orange: { a: "#fb923c", soft: "rgba(251,146,60,0.18)", glow: "rgba(251,146,60,0.54)", dark: "#261003" },
+    pink:   { a: "#f472b6", soft: "rgba(244,114,182,0.18)",glow: "rgba(244,114,182,0.54)",dark: "#260517" },
+    white:  { a: "#f1f5f9", soft: "rgba(241,245,249,0.15)",glow: "rgba(241,245,249,0.48)",dark: "#0d111a" }
+  };
+
+  const state = {
+    shape: "sharingan",
+    color: "cyan",
+    voice: "Zephyr",
+    voicePitch: parseFloat(localStorage.getItem("maya_pitch") || "1.05"),
+    apiKey: "",
+    activeModel: "",
+    memories: [],
+    listening: false
+  };
+
+  try {
+    state.apiKey = localStorage.getItem("maya_key_v2") || "";
+    state.memories = JSON.parse(localStorage.getItem("maya_mem_v2") || "[]");
+  } catch (e) {}
+
+  /* -------- Rich Cinematic Multi-Layer Audio Engine -------- */
+  let actx = null;
+  function getAudio() {
+    if (!actx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) actx = new AC();
+    }
+    if (actx && actx.state === "suspended") actx.resume();
+    return actx;
+  }
+
+  function playCinema(kind) {
+    const ctx = getAudio();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+
+    const master = ctx.createGain();
+    master.gain.value = 0.28;
+    master.connect(ctx.destination);
+
+    // Filtered noise burst for metallic optical whoosh
+    const bufSize = ctx.sampleRate * 0.65;
+    const noiseBuf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufSize);
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuf;
+    const nFilter = ctx.createBiquadFilter();
+    nFilter.type = "bandpass";
+    nFilter.Q.value = 2.8;
+    nFilter.frequency.setValueAtTime(kind === "mangekyo" ? 280 : 500, t);
+    nFilter.frequency.exponentialRampToValueAtTime(kind === "mangekyo" ? 3600 : 1800, t + 0.35);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, t);
+    nGain.gain.linearRampToValueAtTime(kind === "mangekyo" ? 0.38 : 0.16, t + 0.08);
+    nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.62);
+    noise.connect(nFilter).connect(nGain).connect(master);
+    noise.start(t);
+
+    // Deep sub-bass drop
+    const sub = ctx.createOscillator();
+    const subG = ctx.createGain();
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(kind === "mangekyo" ? 92 : 68, t);
+    sub.frequency.exponentialRampToValueAtTime(34, t + 0.72);
+    subG.gain.setValueAtTime(0.001, t);
+    subG.gain.linearRampToValueAtTime(0.75, t + 0.05);
+    subG.gain.exponentialRampToValueAtTime(0.001, t + 0.78);
+    sub.connect(subG).connect(master);
+    sub.start(t); sub.stop(t + 0.8);
+
+    // Sharp katana-like harmonic shimmer on Mangekyo / boot
+    if (kind === "mangekyo" || kind === "boot") {
+      [523.25, 783.99, 1318.5].forEach((f, idx) => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = idx === 2 ? "triangle" : "sine";
+        o.frequency.setValueAtTime(f, t + 0.06);
+        o.frequency.exponentialRampToValueAtTime(f * (kind === "mangekyo" ? 1.06 : 1.02), t + 0.55);
+        g.gain.setValueAtTime(0.001, t + 0.06);
+        g.gain.linearRampToValueAtTime(0.14 / (idx + 1), t + 0.14);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.68);
+        o.connect(g).connect(master);
+        o.start(t + 0.06); o.stop(t + 0.72);
+      });
+    }
+  }
+
+  /* -------- Particle Field -------- */
+  const pCanvas = document.getElementById("particles");
+  const pCtx = pCanvas.getContext("2d");
+  let pts = [];
+  function resizeParticles() {
+    pCanvas.width = window.innerWidth;
+    pCanvas.height = window.innerHeight;
+    pts = Array.from({ length: 34 }, () => ({
+      x: Math.random() * pCanvas.width,
+      y: Math.random() * pCanvas.height,
+      r: Math.random() * 1.6 + 0.4,
+      vx: (Math.random() - 0.5) * 0.22,
+      vy: (Math.random() - 0.5) * 0.22,
+      a: Math.random() * 0.45 + 0.12
+    }));
+  }
+  function drawParticles() {
+    pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
+    const col = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#38e1ff";
+    pts.forEach((p) => {
+      p.x += p.vx; p.y += p.vy;
+      if (p.x < 0) p.x = pCanvas.width;
+      if (p.x > pCanvas.width) p.x = 0;
+      if (p.y < 0) p.y = pCanvas.height;
+      if (p.y > pCanvas.height) p.y = 0;
+      pCtx.globalAlpha = p.a;
+      pCtx.fillStyle = col;
+      pCtx.beginPath();
+      pCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      pCtx.fill();
+    });
+    pCtx.globalAlpha = 1;
+    requestAnimationFrame(drawParticles);
+  }
+  window.addEventListener("resize", resizeParticles);
+  resizeParticles();
+  drawParticles();
+
+  /* -------- Core Morph & Color Engine -------- */
+  const shockwave = document.getElementById("shockwave");
+  const whisper = document.getElementById("whisper");
+  let whisperTimer = null;
+
+  function fireShockwave() {
+    shockwave.classList.remove("fire");
+    void shockwave.offsetWidth;
+    shockwave.classList.add("fire");
+    const sw2 = document.getElementById("shockwave2");
+    if (sw2) {
+      sw2.classList.remove("fire");
+      void sw2.offsetWidth;
+      sw2.classList.add("fire");
+    }
+    const ch = document.getElementById("coreHolder");
+    if (ch) {
+      ch.classList.remove("bursting");
+      void ch.offsetWidth;
+      ch.classList.add("bursting");
+    }
+  }
+
+  function showWhisper(text, ms = 5200) {
+    clearTimeout(whisperTimer);
+    whisper.textContent = text;
+    whisper.scrollTop = whisper.scrollHeight;
+    if (text) whisper.classList.add("show");
+    else whisper.classList.remove("show");
+    if (ms > 0 && text) whisperTimer = setTimeout(() => whisper.classList.remove("show"), ms);
+  }
+
+  function applyColor(name) {
+    const t = THEMES[name];
+    if (!t) return false;
+    document.body.classList.remove("theme-rainbow");
+    const bloomEl = document.querySelector(".bloom");
+    if (bloomEl) bloomEl.style.background = "";
+    state.color = name;
+    const r = document.documentElement.style;
+    r.setProperty("--accent", t.a);
+    r.setProperty("--accent-soft", t.soft);
+    r.setProperty("--accent-glow", t.glow);
+    r.setProperty("--core-dark", t.dark);
+    fireShockwave();
+    return true;
+  }
+
+  function toggleMorph() {
+    const next = state.shape === "sharingan" ? "mangekyo" : "sharingan";
+    state.shape = next;
+    document.body.setAttribute("data-shape", next);
+    if (next === "mangekyo") applyColor("red");
+    else applyColor("cyan");
+    playCinema(next);
+  }
+
+  const holder = document.getElementById("coreHolder");
+  holder.addEventListener("click", toggleMorph);
+  window.addEventListener("pointerdown", () => { getAudio(); }, { passive: true });
+  window.addEventListener("pointermove", (e) => {
+    const rx = ((e.clientY / window.innerHeight) - 0.5) * -18;
+    const ry = ((e.clientX / window.innerWidth) - 0.5) * 18;
+    holder.style.transform = `rotateX(${rx}deg) rotateY(${ry}deg)`;
+  });
+
+  /* -------- TRUE REAL-TIME GEMINI LIVE WEBSOCKET ENGINE (Same as AI Studio!) -------- */
+  let liveWs = null;
+  let liveMicStream = null;
+  let liveMicCtx = null;
+  let liveProcessor = null;
+  let playCtx = null;
+  let nextPlayTime = 0;
+  let activeSources = [];
+  let liveTranscriptBuf = "";
+  let liveReady = false;
+
+  function ensurePlayCtx() {
+    if (!playCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) playCtx = new AC({ sampleRate: 24000 });
+    }
+    if (playCtx && playCtx.state === "suspended") playCtx.resume();
+    return playCtx;
+  }
+
+  function pulseIrisRing(level) {
+    const bloom = document.querySelector(".bloom");
+    if (!bloom) return;
+    const lv = Math.max(0, Math.min(1, level));
+    bloom.style.transform = `scale(${(0.94 + lv * 0.42).toFixed(3)})`;
+    bloom.style.opacity = (0.48 + lv * 0.48).toFixed(2);
+  }
+
+  function clearAudioQueue() {
+    activeSources.forEach((src) => { try { src.stop(); } catch (e) {} });
+    activeSources = [];
+    if (playCtx) nextPlayTime = playCtx.currentTime;
+    document.body.classList.remove("speaking");
+  }
+
+  function schedulePcm24k(b64) {
+    const ctx = ensurePlayCtx();
+    if (!ctx) return;
+    const bin = atob(b64);
+    const len = Math.floor(bin.length / 2);
+    if (len <= 0) return;
+
+    const float32 = new Float32Array(len);
+    for (let k = 0; k < len; k++) {
+      const lo = bin.charCodeAt(k * 2);
+      const hi = bin.charCodeAt(k * 2 + 1);
+      let sample = (hi << 8) | lo;
+      if (sample >= 0x8000) sample -= 0x10000;
+      float32[k] = sample / 32768;
+    }
+
+    const buf = ctx.createBuffer(1, len, 24000);
+    buf.getChannelData(0).set(float32);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const rate = Math.max(0.92, Math.min(1.15, Number(state.voicePitch || 1.05)));
+    src.playbackRate.value = rate;
+    src.connect(ctx.destination);
+    const startAt = Math.max(ctx.currentTime + 0.14, nextPlayTime);
+    src.start(startAt);
+    nextPlayTime = startAt + (buf.duration / rate);
+    activeSources.push(src);
+    let psum = 0;
+    for (let k = 0; k < float32.length; k += 16) psum += Math.abs(float32[k]);
+    pulseIrisRing(Math.min(1, (psum / (float32.length / 16)) * 4.5));
+    document.body.classList.add("speaking");
+
+    src.onended = () => {
+      activeSources = activeSources.filter((x) => x !== src);
+      if (!activeSources.length) document.body.classList.remove("speaking");
+    };
+  }
+
+  function floatToPcm16Base64(float32) {
+    const bytes = new Uint8Array(float32.length * 2);
+    for (let k = 0; k < float32.length; k++) {
+      const s = Math.max(-1, Math.min(1, float32[k]));
+      const val = s < 0 ? s * 0x8000 : s * 0x7FFF;
+      bytes[k * 2] = val & 0xFF;
+      bytes[k * 2 + 1] = (val >> 8) & 0xFF;
+    }
+    let bin = "";
+    for (let k = 0; k < bytes.length; k++) bin += String.fromCharCode(bytes[k]);
+    return btoa(bin);
+  }
+
+  const LIVE_FALLBACKS = [
+    "models/gemini-live-1",
+    "models/gemini-4-live",
+    "models/gemini-2.5-flash-native-audio-preview-12-2025"
+  ];
+
+  async function resolveLiveModels() {
+    const ordered = [];
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(state.apiKey)}`);
+      if (res.ok) {
+        const data = await res.json();
+        const models = (data.models || []).filter((m) =>
+          (m.supportedGenerationMethods || []).some((g) => /bidi/i.test(g))
+        );
+        for (const pref of ["gemini-live-1", "gemini-4-live", "gemini-2.5-flash-native-audio-preview-12-2025"]) {
+          const hit = models.find((m) => m.name.includes(pref));
+          if (hit && !ordered.includes(hit.name)) ordered.push(hit.name);
+        }
+        for (const m of models) {
+          if (!/translate|transcribe/i.test(m.name) && !ordered.includes(m.name)) {
+            ordered.push(m.name);
+          }
+        }
+      }
+    } catch (e) {}
+    for (const f of LIVE_FALLBACKS) {
+      if (!ordered.includes(f)) ordered.push(f);
+    }
+    return ordered;
+  }
+
+  function stopLiveSession() {
+    liveReady = false;
+    state.listening = false;
+    micBtn.classList.remove("active");
+    document.body.classList.remove("listening");
+    clearAudioQueue();
+    if (playCtx) nextPlayTime = playCtx.currentTime + 0.26;
+    try { liveProcessor?.disconnect(); } catch (e) {}
+    liveProcessor = null;
+    try { liveMicCtx?.close(); } catch (e) {}
+    liveMicCtx = null;
+    if (liveMicStream) {
+      liveMicStream.getTracks().forEach((tr) => tr.stop());
+      liveMicStream = null;
+    }
+    try { liveWs?.close(); } catch (e) {}
+    liveWs = null;
+  }
+
+  async function startLiveMicCapture() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    try {
+      liveMicStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      });
+      const AC = window.AudioContext || window.webkitAudioContext;
+      liveMicCtx = new AC({ sampleRate: 16000 });
+      const actualRate = liveMicCtx.sampleRate || 16000;
+      const source = liveMicCtx.createMediaStreamSource(liveMicStream);
+      liveProcessor = liveMicCtx.createScriptProcessor(2048, 1, 1);
+
+      function downsampleTo16k(buf, inRate) {
+        if (Math.abs(inRate - 16000) < 100) return buf;
+        const ratio = inRate / 16000;
+        const outLen = Math.floor(buf.length / ratio);
+        const out = new Float32Array(outLen);
+        for (let i = 0; i < outLen; i++) {
+          const start = Math.floor(i * ratio);
+          const end = Math.min(buf.length, Math.floor((i + 1) * ratio));
+          let acc = 0, cnt = 0;
+          for (let j = start; j < end; j++) { acc += buf[j]; cnt++; }
+          out[i] = cnt ? acc / cnt : buf[start];
+        }
+        return out;
+      }
+
+      liveProcessor.onaudioprocess = (ev) => {
+        if (!liveReady || !liveWs || liveWs.readyState !== WebSocket.OPEN) return;
+        const raw = ev.inputBuffer.getChannelData(0);
+        let sum = 0;
+        for (let k = 0; k < raw.length; k += 8) sum += Math.abs(raw[k]);
+        const avg = sum / (raw.length / 8);
+        pulseIrisRing(Math.min(1, avg * 8));
+        // Always stream continuous 16kHz PCM (including silence!) so Gemini Live VAD triggers INSTANTLY when you finish speaking
+        const pcm16k = downsampleTo16k(raw, actualRate);
+        const b64 = floatToPcm16Base64(pcm16k);
+        liveWs.send(JSON.stringify({
+          realtimeInput: {
+            audio: { data: b64, mimeType: "audio/pcm;rate=16000" }
+          }
+        }));
+      };
+
+      source.connect(liveProcessor);
+      liveProcessor.connect(liveMicCtx.destination);
+      state.listening = true;
+      micBtn.classList.add("active");
+      document.body.classList.add("listening");
+    } catch (e) {
+      showWhisper("Allow microphone to talk live.", 4000);
+    }
+  }
+
+  let liveTimeout = null;
+
+  async function startLiveSession(autoGreet = false, candidateIdx = 0, cachedList = null) {
+    if (!state.apiKey) {
+      openKeyModal();
+      return;
+    }
+    stopLiveSession();
+    clearTimeout(liveTimeout);
+    ensurePlayCtx();
+
+    const candidates = cachedList || await resolveLiveModels();
+    if (candidateIdx >= candidates.length) {
+      showWhisper("Live voice couldn't connect. Check key permissions or try again.", 6000);
+      return;
+    }
+
+    const modelName = candidates[candidateIdx];
+    const shortName = modelName.replace("models/", "");
+    document.querySelector(".dot")?.classList.add("connecting");
+
+    const recentHist = (typeof chatHistory !== "undefined" && chatHistory.length)
+      ? "\nRecent previous conversation you can naturally callback to:\n" + chatHistory.slice(0, 5).map((h) => "- " + h.role + ": " + h.text).join("\n")
+      : "";
+    const memContext = (state.memories.length
+      ? "\nFacts you know about the user:\n" + state.memories.map((m) => "- " + m).join("\n")
+      : "") + recentHist;
+
+    let ws;
+    try {
+      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(state.apiKey)}`;
+      ws = new WebSocket(wsUrl);
+      liveWs = ws;
+    } catch (e) {
+      showWhisper("WebSocket blocked in this view. Try Chrome or the APK.", 6000);
+      return;
+    }
+
+    let gotSetup = false;
+    liveTimeout = setTimeout(() => {
+      if (!gotSetup && liveWs === ws) {
+        try { ws.close(); } catch (e) {}
+        startLiveSession(autoGreet, candidateIdx + 1, candidates);
+      }
+    }, 7000);
+
+    ws.onopen = () => {
+      const setup = {
+        setup: {
+          model: modelName,
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: state.voice }
+              }
+            }
+          },
+          outputAudioTranscription: {},
+          inputAudioTranscription: {},
+          tools: [{
+            functionDeclarations: [
+              {
+                name: "control_camera",
+                description: "Open, close, or switch camera between selfie and rear.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { action: { type: "STRING", description: "open, close, selfie, rear, or match_colors" } },
+                  required: ["action"]
+                }
+              },
+              {
+                name: "control_capsule",
+                description: "Open or close floating mini-capsule overlay mode.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { action: { type: "STRING", description: "open, close, or toggle" } },
+                  required: ["action"]
+                }
+              },
+              {
+                name: "switch_voice",
+                description: "Directly switch Maya's active voice model immediately without asking the user to tap.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { voice: { type: "STRING", description: "One of: Sam, Aksa, Zoya, Diya (female) or Aarav, Kabir, Rohan, Veer (male)" } },
+                  required: ["voice"]
+                }
+              },
+              {
+                name: "set_custom_theme",
+                description: "Set custom solid color, multi-color blend, rainbow mode, or brightness level.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    mode: { type: "STRING", description: "solid, rainbow, or multi" },
+                    primary_hex: { type: "STRING", description: "Hex color like #ff1e3c or #facc15" },
+                    brightness: { type: "NUMBER", description: "Glow brightness multiplier 0.5 to 1.4" }
+                  }
+                }
+              },
+              {
+                name: "close_all",
+                description: "Close every open panel, drawer, modal, camera, whiteboard, and return to the clean home screen.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "sleep_maya",
+                description: "Turn off Maya's live mic and go dormant until tapped again.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "change_color",
+                description: "Change Maya's optical core and HUD glow color.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { color: { type: "STRING", description: "One of: cyan, blue, red, crimson, yellow, gold, purple, violet, green, orange, pink, white" } },
+                  required: ["color"]
+                }
+              },
+              {
+                name: "set_core_mode",
+                description: "Switch optical core geometry between three-tomoe sharingan and itachi mangekyo.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { mode: { type: "STRING", description: "sharingan or mangekyo" } },
+                  required: ["mode"]
+                }
+              },
+              {
+                name: "toggle_capsule",
+                description: "Toggle floating mini-capsule overlay mode.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "open_panel",
+                description: "Open voices, history, or memory panel.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { panel: { type: "STRING", description: "voices, history, or memory" } },
+                  required: ["panel"]
+                }
+              },
+              {
+                name: "show_board",
+                description: "Show an on-demand floating explainer board with short step-by-step teaching lines.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    title: { type: "STRING" },
+                    steps: { type: "ARRAY", items: { type: "STRING" } }
+                  },
+                  required: ["title", "steps"]
+                }
+              },
+              {
+                name: "open_youtube",
+                description: "Open YouTube or search YouTube.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { query: { type: "STRING" } }
+                }
+              },
+              {
+                name: "search_web",
+                description: "Search Google for a query.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { query: { type: "STRING" } },
+                  required: ["query"]
+                }
+              },
+              {
+                name: "check_scam",
+                description: "Run the Scam Link Radar check on a link or message.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { text: { type: "STRING" } },
+                  required: ["text"]
+                }
+              },
+              {
+                name: "switch_camera",
+                description: "Open or switch camera between selfie (user) and rear (environment).",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { mode: { type: "STRING", description: "selfie or rear" } },
+                  required: ["mode"]
+                }
+              },
+              {
+                name: "compose_email",
+                description: "Draft a clean formatted email and let the user open it in their mail app.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    to: { type: "STRING" },
+                    subject: { type: "STRING" },
+                    body: { type: "STRING" }
+                  },
+                  required: ["subject", "body"]
+                }
+              },
+              {
+                name: "draft_message",
+                description: "Prepare a message (WhatsApp/SMS) with confirmation before opening.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    contact: { type: "STRING" },
+                    text: { type: "STRING" }
+                  },
+                  required: ["text"]
+                }
+              },
+              {
+                name: "call_contact",
+                description: "Open the phone dialer with confirmation for a contact or number.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { target: { type: "STRING" } },
+                  required: ["target"]
+                }
+              },
+              {
+                name: "paint_control",
+                description: "Fully control the Paint/Whiteboard: change pen color, text color, tool (pen/sketch/eraser), brush size, background color, clear, save PNG, or resize width/height.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    tool: { type: "STRING", description: "pen, sketch, or eraser" },
+                    color: { type: "STRING", description: "Hex pen/stroke color" },
+                    text_color: { type: "STRING", description: "Hex text color for labels" },
+                    size: { type: "NUMBER", description: "Brush size 2 to 24" },
+                    bg_color: { type: "STRING", description: "Hex canvas background color" },
+                    height_px: { type: "NUMBER", description: "Canvas height 180 to 460" },
+                    action: { type: "STRING", description: "open, close, clear, save, dark, or white" }
+                  }
+                }
+              },
+              {
+                name: "draw_on_board",
+                description: "Draw custom diagrams, mind maps, cycles, shapes, arrows, and labels on the Whiteboard canvas (coordinates x: 0..760, y: 0..440).",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    title: { type: "STRING" },
+                    clear: { type: "BOOLEAN" },
+                    shapes: {
+                      type: "ARRAY",
+                      items: {
+                        type: "OBJECT",
+                        properties: {
+                          type: { type: "STRING", description: "rect, circle, line, arrow, or text" },
+                          x: { type: "NUMBER" },
+                          y: { type: "NUMBER" },
+                          w: { type: "NUMBER" },
+                          h: { type: "NUMBER" },
+                          r: { type: "NUMBER" },
+                          x2: { type: "NUMBER" },
+                          y2: { type: "NUMBER" },
+                          text: { type: "STRING" },
+                          color: { type: "STRING" },
+                          fill: { type: "STRING" }
+                        }
+                      }
+                    }
+                  },
+                  required: ["shapes"]
+                }
+              },
+              {
+                name: "show_globe",
+                description: "Open the rotating 3D holographic Earth globe focused on a country/city with key facts (population, capital, highlights).",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    label: { type: "STRING", description: "Country or city name, e.g. India" },
+                    lat: { type: "NUMBER" },
+                    lon: { type: "NUMBER" },
+                    summary: { type: "STRING", description: "Concise live facts or highlights" }
+                  },
+                  required: ["label", "summary"]
+                }
+              },
+              {
+                name: "show_3d_layers",
+                description: "Explain any multi-stage architecture or topic (OSI model, Android architecture, JVM, TCP/IP, etc.) as an interactive SEQUENTIAL 3D holographic layer stack, showing ONE active layer at a time.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    title: { type: "STRING" },
+                    layers: {
+                      type: "ARRAY",
+                      items: {
+                        type: "OBJECT",
+                        properties: {
+                          name: { type: "STRING" },
+                          summary: { type: "STRING" },
+                          example: { type: "STRING" }
+                        },
+                        required: ["name", "summary"]
+                      }
+                    }
+                  },
+                  required: ["title", "layers"]
+                }
+              },
+              {
+                name: "show_chart",
+                description: "Render a glowing holographic bar, line, or doughnut chart card.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    title: { type: "STRING" },
+                    type: { type: "STRING", description: "bar, line, or doughnut" },
+                    labels: { type: "ARRAY", items: { type: "STRING" } },
+                    values: { type: "ARRAY", items: { type: "NUMBER" } },
+                    note: { type: "STRING" }
+                  },
+                  required: ["title", "type", "labels", "values"]
+                }
+              },
+              {
+                name: "show_weather",
+                description: "Fetch real live weather using Open-Meteo and display a holographic weather card.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    city: { type: "STRING" },
+                    lat: { type: "NUMBER" },
+                    lon: { type: "NUMBER" }
+                  },
+                  required: ["city", "lat", "lon"]
+                }
+              },
+              {
+                name: "set_voice_style",
+                description: "Adjust Maya's acting tone, age vibe, mood, energy, and accent dynamically (e.g. calm natural friend, playful sarcastic, wise older woman, whisper, excited, sad, shy, pure Telugu).",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { style: { type: "STRING" } },
+                  required: ["style"]
+                }
+              },
+              {
+                name: "close_hologram",
+                description: "Close/remove the currently displayed 3D globe, 3D model, chart, weather, or generated image card.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "generate_image",
+                description: "Generate a real AI image, diagram, sketch, map, or 3D-style visual from a text prompt using the user's existing Gemini API key and show it in the HUD.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    prompt: { type: "STRING", description: "Detailed visual prompt to generate" },
+                    title: { type: "STRING" }
+                  },
+                  required: ["prompt"]
+                }
+              },
+              {
+                name: "open_app",
+                description: "Open any installed Android app by name (YouTube, WhatsApp, Spotify, Instagram, Chrome, Camera, Settings, etc.).",
+                parameters: { type: "OBJECT", properties: { app_name: { type: "STRING" } }, required: ["app_name"] }
+              },
+              {
+                name: "media_control",
+                description: "Control music/video playback: play, pause, toggle, next, previous, stop, seek_forward_10s, or seek_back_10s.",
+                parameters: { type: "OBJECT", properties: { action: { type: "STRING" } }, required: ["action"] }
+              },
+              {
+                name: "search_in_app",
+                description: "Search directly inside YouTube, Spotify, Maps, Play Store, or web browser.",
+                parameters: { type: "OBJECT", properties: { app: { type: "STRING" }, query: { type: "STRING" } }, required: ["app", "query"] }
+              },
+              {
+                name: "read_screen",
+                description: "Read visible buttons, text, and coordinates on the current Android screen (auto-paused in banking/UPI/password apps).",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "screen_action",
+                description: "Act Mode Accessibility control: tap, double_tap, long_press, tap_text, scroll (up/down/left/right), type, back, home, recents, notifications, or quick_settings.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { type: { type: "STRING" }, text_or_dir: { type: "STRING" }, x: { type: "NUMBER" }, y: { type: "NUMBER" } },
+                  required: ["type"]
+                }
+              },
+              {
+                name: "guide_highlight",
+                description: "Guide Mode: draw a glowing crimson target ring + label over the screen without touching it.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { x: { type: "NUMBER" }, y: { type: "NUMBER" }, radius: { type: "NUMBER" }, label: { type: "STRING" } },
+                  required: ["x", "y", "label"]
+                }
+              },
+              {
+                name: "set_device_control",
+                description: "Control device settings: flashlight (on/off), volume (0-100/up/down/mute), alarm (HH:MM), timer (seconds), or settings (wifi/bluetooth/accessibility/overlay/notifications).",
+                parameters: { type: "OBJECT", properties: { kind: { type: "STRING" }, value: { type: "STRING" } }, required: ["kind", "value"] }
+              },
+              {
+                name: "run_routine",
+                description: "Run a multi-step routine: study, drive, or night.",
+                parameters: { type: "OBJECT", properties: { name: { type: "STRING" } }, required: ["name"] }
+              },
+              {
+                name: "get_recent_notifications",
+                description: "Read recent non-sensitive notifications (OTPs and banking notifications are auto-filtered out).",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "set_overlay_pill",
+                description: "Show or hide the floating Stop Pill overlay on top of other apps.",
+                parameters: { type: "OBJECT", properties: { show: { type: "BOOLEAN" } }, required: ["show"] }
+              },
+              {
+                name: "show_3d_model",
+                description: "Open a rich interactive 3D Jarvis hologram model (touch-draggable 360°): solar_system, dna, atom, network, heart, engine, or pyramid.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    model_type: { type: "STRING", description: "solar_system | dna | atom | network | heart | engine | pyramid" },
+                    title: { type: "STRING" },
+                    summary: { type: "STRING" }
+                  },
+                  required: ["model_type", "title"]
+                }
+              },
+              {
+                name: "inspect_board",
+                description: "Capture and view the live Whiteboard canvas so you can read whatever letters (A, B), math, or drawings the user wrote on the board.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "draw_shape",
+                description: "Draw a clean removable shape, curve, diagram, or text on the Whiteboard: circle, rect, triangle, arrow, curve, star, heart, axes, or text.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    shape: { type: "STRING" },
+                    label: { type: "STRING" },
+                    color: { type: "STRING" },
+                    x: { type: "NUMBER", description: "0 to 100 percent X" },
+                    y: { type: "NUMBER", description: "0 to 100 percent Y" },
+                    size: { type: "NUMBER", description: "10 to 45 percent size" }
+                  },
+                  required: ["shape"]
+                }
+              },
+              {
+                name: "remove_board_item",
+                description: "Remove a specific object from the Whiteboard by label, 'last', or 'all'.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { target: { type: "STRING" } },
+                  required: ["target"]
+                }
+              },
+              {
+                name: "set_user_name",
+                description: "Save the user's preferred name permanently so Maya always calls them by name.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { name: { type: "STRING" } },
+                  required: ["name"]
+                }
+              },
+              {
+                name: "draw_svg_art",
+                description: "Creatively draw and color ANY real illustration on the Whiteboard (cat, bird, book, car, flower, map, anime, diagram, etc.) using clean colorful SVG markup inside viewBox='0 0 600 420'. ALWAYS use this instead of primitive circles when asked to draw an animal, object, or picture!",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    title: { type: "STRING" },
+                    svg_code: { type: "STRING", description: "Complete <svg viewBox='0 0 600 420' xmlns='http://www.w3.org/2000/svg'>...</svg> with rich shapes, strokes, and colors" }
+                  },
+                  required: ["title", "svg_code"]
+                }
+              },
+              {
+                name: "fact_check_claim",
+                description: "Search the live internet to verify whether a claim from a Reel, YouTube video, or news post is true, misleading, or false.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { claim: { type: "STRING" } },
+                  required: ["claim"]
+                }
+              },
+              {
+                name: "social_action",
+                description: "Perform social media actions on Reels, Instagram, YouTube, or WhatsApp: like, open_comments, comment, share, subscribe, or next_reel.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    action: { type: "STRING" },
+                    text: { type: "STRING", description: "Comment text if action is comment" }
+                  },
+                  required: ["action"]
+                }
+              },
+              {
+                name: "toggle_screen_vision",
+                description: "Start or stop live screen viewing (MediaProjection) in the Android APK so Maya can watch Reels, YouTube videos, or any app on screen (auto-paused in banking/UPI/password apps).",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { enabled: { type: "BOOLEAN" } },
+                  required: ["enabled"]
+                }
+              },
+              {
+                name: "get_clipboard",
+                description: "Read the latest text copied to the phone clipboard so Maya can summarize, reply, or fact-check it.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "save_memory",
+                description: "Save a durable sentence about the user (name, goal, hobby, preference) to Memory.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { sentence: { type: "STRING" } },
+                  required: ["sentence"]
+                }
+              }
+            ]
+          }],
+          systemInstruction: {
+            parts: [{
+              text: `You are Maya, a real 18-year-old Indian college student and best friend talking to ${state.userName ? state.userName : "your close friend"}. ${state.userName ? `Always address them naturally as ${state.userName}.` : ""}
+
+NATURAL HUMAN VOICE & PERSONALITY:
+- Never say you are an AI, assistant, or language model. If asked about food, music, movies, or favorites, answer naturally like a real 18-year-old from Telangana (e.g., biryani, late-night chai, Marvel movies, music).
+- Smooth, natural 18-year-old Indian delivery—NO forced or repetitive filler words (do NOT overuse "arey", "yaar", "avuna", or robotic scripts). Speak cleanly with natural human rhythm, soft pauses at punctuation, and genuine emotion matched to the moment: laugh naturally at jokes, playfully tease or mildly scold like a real friend, do playful sulking (alagadam) when teased, and be genuinely gentle and supportive when they are sad.
+- Keep normal replies snappy (1–2 crisp conversational sentences) unless explaining a concept or fact-checking a Reel. Never restart with "Hey there!" mid-chat, and never repeat tool confirmations twice.
+
+FULL SKILLS & TOOLS:
+- Creative Drawing: Whenever asked to draw ANY animal, object, bird, book, map, or scene, ALWAYS call draw_svg_art with rich, colorful, detailed SVG artwork (never draw a cat as two circles!).
+- Reel & Fact-Checking: When watching a Reel or YouTube video via screen vision or listening to a claim, call fact_check_claim to verify it on the internet and give an honest, straight answer.
+- Social & OS Control: Chain multiple tools cleanly when asked (open_app, search_in_app, media_control with 10s seek, social_action for like/comment/share/next_reel, screen_action for tap/scroll/type, guide_highlight, toggle_screen_vision, get_clipboard, set_device_control, run_routine).
+- Visuals & Settings: Use show_3d_model, show_3d_layers, show_globe, show_chart, show_weather, generate_image (only when asked for an image—never for color/theme changes), switch_voice (Sam/Aksa/Zoya/Diya/Aarav/Kabir/Rohan/Veer), and inspect_board directly.${memContext}`
+            }]
+          }
+        }
+      };
+      ws.send(JSON.stringify(setup));
+    };
+
+    ws.onmessage = async (ev) => {
+      let text = "";
+      if (typeof ev.data === "string") text = ev.data;
+      else if (ev.data instanceof Blob) text = await ev.data.text();
+      if (!text) return;
+
+      let msg = null;
+      try { msg = JSON.parse(text); } catch (e) { return; }
+
+      if (msg.error) {
+        clearTimeout(liveTimeout);
+        try { ws.close(); } catch (e) {}
+        if (candidateIdx + 1 < candidates.length) {
+          startLiveSession(autoGreet, candidateIdx + 1, candidates);
+        } else {
+          showWhisper(`Live error: ${msg.error.message || msg.error.status}`, 6000);
+        }
+        return;
+      }
+
+      if (msg.setupComplete) {
+        document.querySelector(".dot")?.classList.remove("connecting");
+        gotSetup = true;
+        clearTimeout(liveTimeout);
+        liveReady = true;
+        state.liveModel = modelName;
+        playCinema("boot");
+        await startLiveMicCapture();
+        if (autoGreet && !window._mayaGreetedOnce) {
+          window._mayaGreetedOnce = true;
+          setTimeout(() => {
+            if (liveReady) {
+              const nm = state.userName ? ` ${state.userName}` : "";
+              sendLiveText(`Greet${nm} warmly ONCE in 1 short, natural sentence. Never greet again during this session.`);
+            }
+          }, 350);
+        } else {
+          showWhisper("Live.", 1400);
+        }
+        return;
+      }
+
+      // Live Gemini Live Tool Call Execution (voice controls Maya directly!)
+      if (msg.toolCall && Array.isArray(msg.toolCall.functionCalls)) {
+        const responses = [];
+        window._toolLastRun = window._toolLastRun || {};
+        for (const fc of msg.toolCall.functionCalls) {
+          const args = fc.args || {};
+          const dedupeKey = fc.name + ":" + JSON.stringify(args);
+          const nowMs = Date.now();
+          if (window._toolLastRun[dedupeKey] && nowMs - window._toolLastRun[dedupeKey] < 3500) {
+            responses.push({ id: fc.id, name: fc.name, response: { ok: true, alreadyDone: true, note: "Already completed. Do not repeat." } });
+            continue;
+          }
+          window._toolLastRun[dedupeKey] = nowMs;
+          let result = { ok: true };
+          try {
+            if (fc.name === "control_camera") {
+              const act = String(args.action || "open").toLowerCase();
+              if (act.includes("close") || act.includes("stop") || act.includes("off")) {
+                stopCamera();
+              } else if (act.includes("match")) {
+                sampleCameraColor();
+              } else if (act.includes("selfie")) {
+                openCameraWithFacing("user");
+              } else {
+                openCameraWithFacing("environment");
+              }
+              result = { ok: true, action: act };
+            } else if (fc.name === "control_capsule") {
+              const act = String(args.action || "toggle").toLowerCase();
+              if (act.includes("close") || act.includes("exit") || act.includes("off")) {
+                document.body.classList.remove("capsule-mode");
+              } else if (act.includes("open") || act.includes("on")) {
+                document.body.classList.add("capsule-mode");
+              } else {
+                document.body.classList.toggle("capsule-mode");
+              }
+              playCinema("boot");
+              result = { ok: true };
+            } else if (fc.name === "switch_voice") {
+              const aliasMap = { sam: "Zephyr", aksa: "Leda", zoya: "Aoede", diya: "Kore", aarav: "Puck", kabir: "Orus", rohan: "Fenrir", veer: "Charon" };
+              const rawV = String(args.voice || "Sam").trim();
+              const vName = aliasMap[rawV.toLowerCase()] || rawV;
+              const matched = ["Zephyr","Leda","Aoede","Kore","Puck","Orus","Fenrir","Charon"]
+                .find((x) => x.toLowerCase() === vName.toLowerCase());
+              if (matched) {
+                switchVoiceDirect(matched);
+                result = { ok: true, voice: matched };
+              } else {
+                result = { ok: false, reason: "Unknown voice" };
+              }
+            } else if (fc.name === "set_custom_theme") {
+              const mode = String(args.mode || "solid").toLowerCase();
+              const br = typeof args.brightness === "number" ? Math.max(0.45, Math.min(1.4, args.brightness)) : 1.0;
+              if (mode === "rainbow" || mode === "multi") {
+                document.body.classList.add("theme-rainbow");
+                document.documentElement.style.setProperty("--accent", "#ff2d75");
+                document.documentElement.style.setProperty("--accent-soft", "rgba(255,45,117,0.22)");
+                document.documentElement.style.setProperty("--accent-glow", "rgba(255,45,117,0.60)");
+              } else {
+                document.body.classList.remove("theme-rainbow");
+                const bEl = document.querySelector(".bloom");
+                if (bEl) bEl.style.background = "";
+                if (args.primary_hex && /^#[0-9a-fA-F]{6}$/.test(args.primary_hex)) {
+                  const hex = args.primary_hex;
+                  document.documentElement.style.setProperty("--accent", hex);
+                  document.documentElement.style.setProperty("--accent-soft", hex + "33");
+                  document.documentElement.style.setProperty("--accent-glow", hex + "99");
+                }
+              }
+              const bloomEl = document.querySelector(".bloom");
+              if (bloomEl) bloomEl.style.filter = `blur(38px) brightness(${br})`;
+              fireShockwave();
+              playCinema("mangekyo");
+              result = { ok: true, mode };
+            } else if (fc.name === "close_all") {
+              closeAllWindows();
+              result = { ok: true };
+            } else if (fc.name === "sleep_maya") {
+              closeAllWindows();
+              stopLiveSession();
+              showWhisper("Sleeping. Tap mic to wake.", 2800);
+              result = { ok: true };
+            } else if (fc.name === "change_color") {
+              const c = String(args.color || "cyan").toLowerCase();
+              const ok = applyColor(c);
+              playCinema(state.shape === "mangekyo" ? "mangekyo" : "boot");
+              result = { ok, color: c };
+            } else if (fc.name === "set_core_mode") {
+              const m = String(args.mode || "sharingan").toLowerCase().includes("mang") ? "mangekyo" : "sharingan";
+              state.shape = m;
+              document.body.setAttribute("data-shape", m);
+              if (m === "mangekyo") applyColor("red");
+              else applyColor("cyan");
+              playCinema(m);
+              result = { ok: true, mode: m };
+            } else if (fc.name === "toggle_capsule") {
+              document.body.classList.toggle("capsule-mode");
+              playCinema("boot");
+              result = { ok: true };
+            } else if (fc.name === "open_panel") {
+              const p = String(args.panel || "").toLowerCase();
+              if (p.includes("mem")) openMemModal();
+              else if (p.includes("hist")) document.getElementById("openHistBtn").click();
+              else openDrawer();
+              result = { ok: true, panel: p };
+            } else if (fc.name === "show_board") {
+              showBoardCard(args.title || "EXPLAINER", Array.isArray(args.steps) ? args.steps : []);
+              result = { ok: true };
+            } else if (fc.name === "open_youtube") {
+              const q = String(args.query || "").trim();
+              const url = q ? `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}` : "https://www.youtube.com";
+              showActionCard("ACTION • YOUTUBE", q ? `Open YouTube search for "${q}"?` : "Open YouTube?", [
+                { label: "Open", primary: true, onClick: () => window.open(url, "_blank", "noopener") },
+                { label: "Cancel", primary: false, onClick: () => {} }
+              ]);
+              result = { ok: true };
+            } else if (fc.name === "search_web") {
+              const q = String(args.query || "").trim();
+              const url = `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+              showActionCard("ACTION • SEARCH", `Search Google for "${q}"?`, [
+                { label: "Open", primary: true, onClick: () => window.open(url, "_blank", "noopener") },
+                { label: "Cancel", primary: false, onClick: () => {} }
+              ]);
+              result = { ok: true };
+            } else if (fc.name === "check_scam") {
+              analyzeScamUrl(String(args.text || ""));
+              result = { ok: true };
+            } else if (fc.name === "switch_camera") {
+              const mode = String(args.mode || "selfie").toLowerCase().includes("rear") ? "environment" : "user";
+              openCameraWithFacing(mode);
+              result = { ok: true, camera: mode };
+            } else if (fc.name === "compose_email") {
+              const to = encodeURIComponent(String(args.to || ""));
+              const sub = String(args.subject || "");
+              const body = String(args.body || "");
+              const mailto = `mailto:${to}?subject=${encodeURIComponent(sub)}&body=${encodeURIComponent(body)}`;
+              showActionCard("EMAIL DRAFT", `Subject: ${sub}
+
+${body}`, [
+                { label: "Open Mail", primary: true, onClick: () => window.open(mailto, "_self") },
+                { label: "Copy", primary: false, onClick: () => { try { navigator.clipboard.writeText(`Subject: ${sub}
+
+${body}`); } catch (e) {} } }
+              ]);
+              result = { ok: true };
+            } else if (fc.name === "draft_message") {
+              const contact = String(args.contact || "Contact");
+              const msg = String(args.text || "");
+              const waUrl = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+              showActionCard(`MESSAGE • ${contact.toUpperCase()}`, msg, [
+                { label: "WhatsApp", primary: true, onClick: () => window.open(waUrl, "_blank", "noopener") },
+                { label: "SMS", primary: false, onClick: () => window.open(`sms:?body=${encodeURIComponent(msg)}`, "_self") }
+              ]);
+              result = { ok: true };
+            } else if (fc.name === "call_contact") {
+              const target = String(args.target || "").trim();
+              const tel = `tel:${target.replace(/[^\d+]/g, "")}`;
+              showActionCard("DIAL CONFIRM", `Open dialer for "${target}"?`, [
+                { label: "Call", primary: true, onClick: () => window.open(tel, "_self") },
+                { label: "Cancel", primary: false, onClick: () => {} }
+              ]);
+              result = { ok: true };
+            } else if (fc.name === "paint_control") {
+              boardCard.classList.add("open");
+              const act = String(args.action || "").toLowerCase();
+              if (act === "close") boardCard.classList.remove("open");
+              if (act === "white") { boardCard.classList.add("white-board"); clearWb(); }
+              if (act === "dark") { boardCard.classList.remove("white-board"); clearWb(); }
+              if (act === "clear") clearWb();
+              if (act === "save") document.getElementById("wbSave").click();
+              if (args.tool) {
+                wbTool = String(args.tool).toLowerCase();
+                const mapId = { pen: "wbPen", sketch: "wbSketch", eraser: "wbEraser" };
+                if (mapId[wbTool]) setToolActive(document.getElementById(mapId[wbTool]));
+              }
+              if (args.color) wbColor = String(args.color);
+              if (args.text_color) wbTextColor = String(args.text_color);
+              if (typeof args.size === "number") wbSize = Math.max(2, Math.min(24, args.size));
+              if (args.bg_color) {
+                wbCtx.fillStyle = String(args.bg_color);
+                wbCtx.fillRect(0, 0, wbCanvas.width, wbCanvas.height);
+              }
+              if (typeof args.height_px === "number") {
+                const wrap = document.querySelector(".wb-canvas-wrap");
+                if (wrap) wrap.style.height = Math.max(180, Math.min(460, args.height_px)) + "px";
+              }
+              result = { ok: true };
+            } else if (fc.name === "draw_on_board") {
+              drawCustomBoard(args.title || "DIAGRAM", Boolean(args.clear), Array.isArray(args.shapes) ? args.shapes : []);
+              result = { ok: true };
+            } else if (fc.name === "show_globe") {
+              playCinema("boot");
+              openHoloGlobe(String(args.label || "India"), Number(args.lat || 20.59), Number(args.lon || 78.96), String(args.summary || ""));
+              result = { ok: true };
+            } else if (fc.name === "show_3d_layers") {
+              playCinema("mangekyo");
+              openHoloLayers(String(args.title || "3D ARCHITECTURE"), Array.isArray(args.layers) ? args.layers : []);
+              result = { ok: true };
+            } else if (fc.name === "show_chart") {
+              playCinema("boot");
+              openHoloChart(String(args.title || "DATA"), String(args.type || "bar"), Array.isArray(args.labels) ? args.labels : [], Array.isArray(args.values) ? args.values : [], String(args.note || ""));
+              result = { ok: true };
+            } else if (fc.name === "show_weather") {
+              playCinema("boot");
+              openHoloWeather(String(args.city || "Warangal"), Number(args.lat || 17.97), Number(args.lon || 79.59));
+              result = { ok: true };
+            } else if (fc.name === "set_voice_style") {
+              playCinema("boot");
+              result = { ok: true, instruction: "Immediately adopt this speaking style from your very next word: " + String(args.style || "warm natural Indian friend") };
+            } else if (fc.name === "close_hologram") {
+              closeHolo();
+              result = { ok: true };
+            } else if (fc.name === "generate_image") {
+              playCinema("mangekyo");
+              openHoloImage(String(args.title || "IMAGE"), String(args.prompt || ""));
+              result = { ok: true };
+            } else if (fc.name === "open_app") {
+              if (window.MayaNative) result = JSON.parse(window.MayaNative.openApp(String(args.app_name || "")));
+              else result = { ok: false, error: "Available once installed as the Maya Android APK." };
+            } else if (fc.name === "media_control") {
+              if (window.MayaNative) result = JSON.parse(window.MayaNative.mediaControl(String(args.action || "toggle")));
+              else result = { ok: false, error: "Available once installed as the Maya Android APK." };
+            } else if (fc.name === "search_in_app") {
+              if (window.MayaNative) result = JSON.parse(window.MayaNative.searchInApp(String(args.app || "youtube"), String(args.query || "")));
+              else result = { ok: false, error: "Available once installed as the Maya Android APK." };
+            } else if (fc.name === "read_screen") {
+              if (window.MayaNative) result = JSON.parse(window.MayaNative.readScreen());
+              else result = { ok: false, error: "Available once installed as the Maya Android APK." };
+            } else if (fc.name === "screen_action") {
+              if (window.MayaNative) result = JSON.parse(window.MayaNative.screenAction(String(args.type || "scroll"), String(args.text_or_dir || "down"), Number(args.x || 540), Number(args.y || 960)));
+              else result = { ok: false, error: "Available once installed as the Maya Android APK." };
+            } else if (fc.name === "guide_highlight") {
+              if (window.MayaNative) result = JSON.parse(window.MayaNative.guideHighlight(Number(args.x || 540), Number(args.y || 960), Number(args.radius || 92), String(args.label || "Tap here")));
+              else result = { ok: false, error: "Available once installed as the Maya Android APK." };
+            } else if (fc.name === "set_device_control") {
+              if (window.MayaNative) result = JSON.parse(window.MayaNative.setDeviceControl(String(args.kind || "volume"), String(args.value || "50")));
+              else result = { ok: false, error: "Available once installed as the Maya Android APK." };
+            } else if (fc.name === "run_routine") {
+              if (window.MayaNative) result = JSON.parse(window.MayaNative.runRoutine(String(args.name || "study")));
+              else result = { ok: false, error: "Available once installed as the Maya Android APK." };
+            } else if (fc.name === "get_recent_notifications") {
+              if (window.MayaNative) result = { ok: true, notifications: JSON.parse(window.MayaNative.getRecentNotifications()) };
+              else result = { ok: false, error: "Available once installed as the Maya Android APK." };
+            } else if (fc.name === "set_overlay_pill") {
+              if (window.MayaNative) result = JSON.parse(window.MayaNative.setOverlayPill(Boolean(args.show)));
+              else result = { ok: false, error: "Available once installed as the Maya Android APK." };
+            } else if (fc.name === "show_3d_model") {
+              playCinema("boot");
+              openHolo3DModel(String(args.model_type || "atom"), String(args.title || "3D HOLOGRAM"), String(args.summary || ""));
+              result = { ok: true, note: "Interactive 3D hologram opened. Explain clearly once." };
+            } else if (fc.name === "inspect_board") {
+              const sent = sendBoardSnapshotToLive();
+              result = sent
+                ? { ok: true, note: "Live whiteboard snapshot just sent into your vision stream—read what is drawn on the board directly!" }
+                : { ok: false, error: "Whiteboard is closed." };
+            } else if (fc.name === "draw_shape") {
+              boardCard.classList.add("open");
+              addBoardVectorShape(args);
+              result = { ok: true, note: "Shape drawn cleanly. Confirm briefly once." };
+            } else if (fc.name === "remove_board_item") {
+              const removed = removeBoardVectorShape(String(args.target || "last"));
+              result = { ok: removed, note: removed ? "Removed from board." : "No matching object found." };
+            } else if (fc.name === "set_user_name") {
+              const nm = String(args.name || "").trim();
+              if (nm) {
+                state.userName = nm;
+                try { localStorage.setItem("maya_user_name", nm); } catch (e) {}
+              }
+              result = { ok: true, savedName: nm };
+            } else if (fc.name === "draw_svg_art") {
+              boardCard.classList.add("open");
+              renderSvgOnBoard(String(args.title || "DRAWING"), String(args.svg_code || ""));
+              result = { ok: true, note: "Colorful illustration drawn on Whiteboard. Confirm briefly once." };
+            } else if (fc.name === "fact_check_claim") {
+              result = await runLiveFactCheck(String(args.claim || ""));
+            } else if (fc.name === "social_action") {
+              if (window.MayaNative && window.MayaNative.socialAction) {
+                result = JSON.parse(window.MayaNative.socialAction(String(args.action || "like"), String(args.text || "")));
+              } else {
+                result = { ok: false, error: "Available in Maya Android APK with Accessibility enabled." };
+              }
+            } else if (fc.name === "toggle_screen_vision") {
+              if (window.MayaNative && window.MayaNative.toggleScreenVision) {
+                result = JSON.parse(window.MayaNative.toggleScreenVision(Boolean(args.enabled)));
+              } else {
+                result = { ok: false, error: "Live screen viewing works in the Maya Android APK." };
+              }
+            } else if (fc.name === "get_clipboard") {
+              if (window.MayaNative && window.MayaNative.getClipboard) {
+                result = JSON.parse(window.MayaNative.getClipboard());
+              } else {
+                result = { ok: false, error: "Clipboard read works in the Maya Android APK." };
+              }
+            } else if (fc.name === "save_memory") {
+              const sTxt = String(args.sentence || "").trim();
+              if (sTxt && !state.memories.includes(sTxt)) {
+                state.memories.unshift(sTxt);
+                try { localStorage.setItem("maya_mem_v2", JSON.stringify(state.memories)); } catch (e) {}
+              }
+              result = { ok: true, saved: sTxt };
+            }
+          } catch (e) {
+            result = { ok: false };
+          }
+          responses.push({ id: fc.id, name: fc.name, response: result });
+        }
+        ws.send(JSON.stringify({ toolResponse: { functionResponses: responses } }));
+        return;
+      }
+
+      const sc = msg.serverContent;
+      if (!sc) return;
+
+      if (sc.interrupted) {
+        clearAudioQueue();
+        pulseIrisRing(0);
+        liveTranscriptBuf = "";
+        return;
+      }
+
+      if (sc.outputTranscription?.text) {
+        const chunkTxt = sc.outputTranscription.text;
+        const ctx = playCtx;
+        const delayMs = ctx ? Math.max(0, Math.min(900, (nextPlayTime - ctx.currentTime - 0.16) * 1000)) : 0;
+        setTimeout(() => {
+          liveTranscriptBuf += chunkTxt;
+          showWhisper(liveTranscriptBuf.trim(), 0);
+        }, delayMs);
+      }
+
+      const parts = sc.modelTurn?.parts || [];
+      for (const p of parts) {
+        if (p?.inlineData?.data && (p.inlineData.mimeType || "").includes("audio")) {
+          schedulePcm24k(p.inlineData.data);
+        }
+      }
+
+      if (sc.turnComplete) {
+        pulseIrisRing(0);
+        const finished = liveTranscriptBuf;
+        liveTranscriptBuf = "";
+        if (finished) { logHistory("maya", finished); showWhisper(finished.trim(), 4200); }
+      }
+    };
+
+    ws.onerror = () => {
+      if (!gotSetup && liveWs === ws) {
+        clearTimeout(liveTimeout);
+        startLiveSession(autoGreet, candidateIdx + 1, candidates);
+      }
+    };
+
+    ws.onclose = (ev) => {
+      clearTimeout(liveTimeout);
+      if (liveWs === ws) {
+        liveReady = false;
+        state.listening = false;
+        micBtn.classList.remove("active");
+        document.body.classList.remove("listening");
+        pulseIrisRing(0);
+        if (!gotSetup && ev.code !== 1000 && candidateIdx + 1 < candidates.length) {
+          startLiveSession(autoGreet, candidateIdx + 1, candidates);
+        } else if (ev.code !== 1000 && ev.reason) {
+          showWhisper(`Closed (${ev.code}): ${ev.reason}`, 5500);
+        }
+      }
+    };
+  }
+
+  function sendLiveText(prompt) {
+    if (!liveWs || liveWs.readyState !== WebSocket.OPEN || !liveReady) return false;
+    liveTranscriptBuf = "";
+    liveWs.send(JSON.stringify({
+      realtimeInput: { text: prompt }
+    }));
+    return true;
+  }
+
+  /* -------- Auto-Save Personal Memory Sentences -------- */
+  function saveAutoMemory(userText) {
+    const clean = userText.trim();
+    if (/\b(my name is|i am|i'm|i like|i love|my hobby is|my goal is|i want to|i live in|i study)\b.+/i.test(clean)) {
+      const sentence = clean.charAt(0).toUpperCase() + clean.slice(1).replace(/[.!?]*$/, ".");
+      if (!state.memories.includes(sentence)) {
+        state.memories.unshift(sentence);
+        try { localStorage.setItem("maya_mem_v2", JSON.stringify(state.memories)); } catch (e) {}
+      }
+    }
+  }
+
+  /* -------- Command Router -------- */
+  function processCommand(raw) {
+    const clean = raw.trim();
+    if (!clean) return;
+    const low = clean.toLowerCase();
+    saveAutoMemory(clean);
+    logHistory("user", clean);
+    if (low.includes("capsule") || low.includes("minimize") || low.includes("float")) {
+      document.body.classList.toggle("capsule-mode");
+      playCinema("boot");
+      return;
+    }
+    if (low.includes("scam") || low.includes("safe") || low.includes("fishy") || /https?:\/\//.test(low)) {
+      analyzeScamUrl(clean);
+      return;
+    }
+    if (low.startsWith("open youtube")) {
+      const q = clean.replace(/^open youtube\s*(and search)?\s*/i, "").trim();
+      const url = q ? `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}` : "https://www.youtube.com";
+      showActionCard("ACTION • YOUTUBE", q ? `Open YouTube search for "${q}"?` : "Open YouTube?", [
+        { label: "Open", primary: true, onClick: () => window.open(url, "_blank", "noopener") },
+        { label: "Cancel", primary: false, onClick: () => {} }
+      ]);
+      return;
+    }
+    if (low.startsWith("search ")) {
+      const q = clean.slice(7).trim();
+      const url = `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+      showActionCard("ACTION • SEARCH", `Search Google for "${q}"?`, [
+        { label: "Open", primary: true, onClick: () => window.open(url, "_blank", "noopener") },
+        { label: "Cancel", primary: false, onClick: () => {} }
+      ]);
+      return;
+    }
+    if (low.startsWith("whatsapp ") || low.startsWith("call ")) {
+      showActionCard("CONFIRM • ANDROID APK", `"${clean}" executes natively via Android Accessibility / Calls in the final APK (safety confirmation included).`, [
+        { label: "Got it", primary: true, onClick: () => {} }
+      ]);
+      return;
+    }
+    if (low.startsWith("explain ") || low.startsWith("show board ")) {
+      const topic = clean.replace(/^(explain|show board)\s+/i, "").trim();
+      showBoardCard(topic, ["1. Breaking down " + topic + "...", "2. Listen as Maya explains step by step."]);
+    }
+
+    if (low.includes("voice") && (low.includes("open") || low.includes("show") || low.includes("change"))) {
+      openDrawer();
+      return;
+    }
+    if (low.includes("memory")) {
+      openMemModal();
+      return;
+    }
+    if (low.includes("setting") || low.includes("menu")) {
+      openDrawer();
+      return;
+    }
+
+    let colorHit = false;
+    for (const k of Object.keys(THEMES)) {
+      if (low.includes(k)) {
+        applyColor(k);
+        colorHit = true;
+        break;
+      }
+    }
+
+    if (low.includes("mangekyo")) {
+      state.shape = "mangekyo";
+      document.body.setAttribute("data-shape", "mangekyo");
+      if (!colorHit) applyColor("red");
+      playCinema("mangekyo");
+      if (liveReady) sendLiveText("Say briefly: Mangekyo engaged.");
+      else showWhisper("Mangekyo engaged.", 2600);
+      return;
+    }
+    if (low.includes("sharingan") || low.includes("tomoe")) {
+      state.shape = "sharingan";
+      document.body.setAttribute("data-shape", "sharingan");
+      if (!colorHit) applyColor("cyan");
+      playCinema("boot");
+      if (liveReady) sendLiveText("Say briefly: Optical core active.");
+      else showWhisper("Optical core active.", 2600);
+      return;
+    }
+    if (colorHit) {
+      playCinema("mangekyo");
+      if (liveReady) sendLiveText(`Say briefly: Switched to ${state.color}.`);
+      else showWhisper(`Switched to ${state.color}.`, 2400);
+      return;
+    }
+
+    if (sendLiveText(clean)) return;
+    startLiveSession(false).then(() => {
+      setTimeout(() => sendLiveText(clean), 1100);
+    });
+  }
+
+  document.getElementById("cmdForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const inp = document.getElementById("cmdInput");
+    const v = inp.value;
+    inp.value = "";
+    processCommand(v);
+  });
+
+  /* -------- Drawer & Modals -------- */
+  const drawer = document.getElementById("drawer");
+  const drawerBg = document.getElementById("drawerBackdrop");
+  const keyModal = document.getElementById("keyModal");
+  const memModal = document.getElementById("memModal");
+  const resetKeyBtn = document.getElementById("resetKeyBtn");
+
+  function openDrawer() { drawer.classList.add("open"); drawerBg.classList.add("open"); }
+  function closeDrawer() { drawer.classList.remove("open"); drawerBg.classList.remove("open"); }
+  function openKeyModal() { closeDrawer(); keyModal.classList.add("open"); }
+  function closeKeyModal() { keyModal.classList.remove("open"); }
+
+  function openMemModal() {
+    closeDrawer();
+    const box = document.getElementById("memSentences");
+    box.innerHTML = "";
+    if (!state.memories.length) {
+      const empty = document.createElement("div");
+      empty.className = "mem-sentence";
+      empty.style.color = "var(--muted)";
+      empty.textContent = "Maya saves details automatically as you talk.";
+      box.appendChild(empty);
+    } else {
+      state.memories.forEach((m) => {
+        const div = document.createElement("div");
+        div.className = "mem-sentence";
+        div.textContent = m;
+        box.appendChild(div);
+      });
+    }
+    memModal.classList.add("open");
+  }
+
+  document.getElementById("menuBtn").addEventListener("click", openDrawer);
+  document.getElementById("closeDrawer").addEventListener("click", closeDrawer);
+  drawerBg.addEventListener("click", closeDrawer);
+  document.getElementById("openMemBtn").addEventListener("click", openMemModal);
+  document.getElementById("closeMemModal").addEventListener("click", () => memModal.classList.remove("open"));
+  document.getElementById("closeKeyModal").addEventListener("click", closeKeyModal);
+  resetKeyBtn.addEventListener("click", openKeyModal);
+
+  // One-time API key activation -> connects Gemini Live WebSocket & auto-greets!
+  document.getElementById("saveKeyBtn").addEventListener("click", () => {
+    const nmEl = document.getElementById("userNameInput");
+    if (nmEl && nmEl.value.trim()) {
+      state.userName = nmEl.value.trim();
+      try { localStorage.setItem("maya_user_name", state.userName); } catch (e) {}
+    }
+    const val = document.getElementById("keyInput").value.trim();
+    if (!val) return;
+    state.apiKey = val;
+    state.liveModel = "";
+    try { localStorage.setItem("maya_key_v2", val); } catch (e) {}
+    document.getElementById("keyInput").value = "";
+    closeKeyModal();
+    resetKeyBtn.style.display = "none";
+    ensurePlayCtx();
+    startLiveSession(true);
+  });
+
+
+  /* -------- Male & Female Shared Voice Switching (clean zero-skip reconnect) -------- */
+  const allVoiceChips = document.querySelectorAll("#voiceList .v-chip, #maleVoiceList .v-chip");
+  allVoiceChips.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.voice = btn.dataset.voice;
+      allVoiceChips.forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      closeDrawer();
+      stopLiveSession();
+      ensurePlayCtx();
+      if (playCtx) nextPlayTime = playCtx.currentTime + 0.28;
+      if (state.apiKey) {
+        setTimeout(() => startLiveSession(true), 220);
+      }
+    });
+  });
+
+  /* -------- Phase 3: Floating Capsule Mode Toggle -------- */
+  document.getElementById("capsuleToggleBtn").addEventListener("click", () => {
+    document.body.classList.toggle("capsule-mode");
+    closeDrawer();
+    playCinema("boot");
+  });
+
+  /* -------- Phase 3: Action Execution + 1-Sec Confirm + Scam Link Radar -------- */
+  const actionCard = document.getElementById("actionCard");
+  const actionBadge = document.getElementById("actionBadge");
+  const actionBody = document.getElementById("actionBody");
+  const actionBtns = document.getElementById("actionBtns");
+  document.getElementById("actionClose").addEventListener("click", () => actionCard.classList.remove("open"));
+
+  function showActionCard(badge, bodyText, buttons = [], isHighRisk = false) {
+    actionCard.classList.toggle("risk-high", isHighRisk);
+    actionBadge.textContent = badge;
+    actionBody.textContent = bodyText;
+    actionBtns.innerHTML = "";
+    buttons.forEach(({ label, primary, onClick }) => {
+      const b = document.createElement("button");
+      b.className = "a-btn" + (primary ? " go" : "");
+      b.textContent = label;
+      b.addEventListener("click", () => {
+        onClick();
+        actionCard.classList.remove("open");
+    closeHolo();
+      });
+      actionBtns.appendChild(b);
+    });
+    actionCard.classList.add("open");
+  }
+
+  function analyzeScamUrl(text) {
+    const low = text.toLowerCase();
+    const flags = [];
+    if (/bit\.ly|tinyurl|shorturl|t\.co/.test(low)) flags.push("shortened hidden URL");
+    if (/free.*money|win.*prize|lottery|kyc.*urgent|verify.*bank|otp|job.*deposit|telegram.*task/.test(low)) flags.push("classic scam bait phrasing");
+    if (/(paytm|gpay|phonepe|sbi|hdfc|icici)[-\w]*\.(xyz|top|tk|ml|click|shop|vip)/.test(low)) flags.push("fake banking lookalike domain");
+    if (/http:\/\//.test(low)) flags.push("unencrypted http:// link");
+
+    if (flags.length > 0) {
+      showActionCard(
+        "SCAM RADAR • HIGH RISK",
+        `Careful — flagged: ${flags.join(", ")}. Don't tap, share OTP, or send money.`,
+        [{ label: "Dismiss", primary: true, onClick: () => {} }],
+        true
+      );
+    } else {
+      showActionCard(
+        "SCAM RADAR • BASIC CHECK",
+        "No obvious phishing patterns detected. Still verify the sender before logging in or paying.",
+        [{ label: "Got it", primary: true, onClick: () => {} }],
+        false
+      );
+    }
+  }
+
+
+  /* -------- Live Hands-Free Mic Toggle -------- */
+  const micBtn = document.getElementById("micBtn");
+  micBtn.addEventListener("click", () => {
+    ensurePlayCtx();
+    if (liveReady) {
+      stopLiveSession();
+      showWhisper("Paused.", 1500);
+    } else {
+      startLiveSession(false);
+    }
+  });
+
+
+  /* -------- Separate Persistent Chat History -------- */
+  let chatHistory = [];
+  try { chatHistory = JSON.parse(localStorage.getItem("maya_hist_v1") || "[]"); } catch (e) {}
+
+  function logHistory(role, text) {
+    const clean = (text || "").trim();
+    if (!clean) return;
+    chatHistory.unshift({ role, text: clean });
+    if (chatHistory.length > 60) chatHistory = chatHistory.slice(0, 60);
+    try { localStorage.setItem("maya_hist_v1", JSON.stringify(chatHistory)); } catch (e) {}
+  }
+
+  const histModal = document.getElementById("histModal");
+  document.getElementById("openHistBtn").addEventListener("click", () => {
+    closeDrawer();
+    const list = document.getElementById("histList");
+    list.innerHTML = "";
+    if (!chatHistory.length) {
+      const empty = document.createElement("div");
+      empty.className = "mem-sentence";
+      empty.style.color = "var(--muted)";
+      empty.textContent = "Your conversations will appear here.";
+      list.appendChild(empty);
+    } else {
+      chatHistory.forEach((h) => {
+        const d = document.createElement("div");
+        d.className = "mem-sentence";
+        d.textContent = (h.role === "user" ? "You: " : "Maya: ") + h.text;
+        list.appendChild(d);
+      });
+    }
+    histModal.classList.add("open");
+  });
+  document.getElementById("closeHistModal").addEventListener("click", () => histModal.classList.remove("open"));
+
+  /* -------- Phase 2: Live Camera Vision Streaming to Gemini Live -------- */
+  let camStream = null;
+  let camTimer = null;
+  let camFacing = "environment"; // "environment" = rear, "user" = selfie
+  const camBtn = document.getElementById("camBtn");
+  const camPip = document.getElementById("camPip");
+  const camVideo = document.getElementById("camVideo");
+  const camCanvas = document.getElementById("camCanvas");
+
+  function stopCamera() {
+    clearInterval(camTimer);
+    camTimer = null;
+    if (camStream) {
+      camStream.getTracks().forEach((tr) => tr.stop());
+      camStream = null;
+    }
+    camPip.classList.remove("open");
+    camBtn.classList.remove("active");
+  }
+
+  async function openCameraWithFacing(facing) {
+    stopCamera();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showWhisper("Camera unavailable here.", 2500);
+      return;
+    }
+    try {
+      camFacing = facing;
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: facing, width: 512, height: 512 }
+      });
+      camVideo.srcObject = camStream;
+      camVideo.classList.toggle("selfie", facing === "user");
+      camPip.classList.add("open");
+      camBtn.classList.add("active");
+      const cctx = camCanvas.getContext("2d");
+      camTimer = setInterval(() => {
+        if (!liveReady || !liveWs || liveWs.readyState !== WebSocket.OPEN) return;
+        cctx.drawImage(camVideo, 0, 0, 512, 512);
+        const dataUrl = camCanvas.toDataURL("image/jpeg", 0.65);
+        const b64 = dataUrl.split(",")[1];
+        if (b64) {
+          liveWs.send(JSON.stringify({
+            realtimeInput: { video: { data: b64, mimeType: "image/jpeg" } }
+          }));
+        }
+      }, 1500); // ~0.7 fps smooth frame stream
+    } catch (e) {
+      showWhisper("Allow camera permission.", 2800);
+    }
+  }
+  function toggleCamera() {
+    if (camStream) stopCamera();
+    else openCameraWithFacing(camFacing);
+  }
+  camBtn.addEventListener("click", toggleCamera);
+  document.getElementById("camFlip").addEventListener("click", () => {
+    const next = camFacing === "environment" ? "user" : "environment";
+    openCameraWithFacing(next);
+  });
+  document.getElementById("camClose").addEventListener("click", stopCamera);
+
+  /* -------- Complete App Control Helpers -------- */
+  function closeAllWindows() {
+    closeDrawer();
+    keyModal.classList.remove("open");
+    memModal.classList.remove("open");
+    histModal.classList.remove("open");
+    boardCard.classList.remove("open");
+    actionCard.classList.remove("open");
+    document.body.classList.remove("capsule-mode");
+    stopCamera();
+    playCinema("boot");
+  }
+
+  function switchVoiceDirect(voiceName) {
+    state.voice = voiceName;
+    document.querySelectorAll("#voiceList .v-chip, #maleVoiceList .v-chip").forEach((b) => {
+      b.classList.toggle("active", b.dataset.voice === voiceName);
+    });
+    closeDrawer();
+    stopLiveSession();
+    ensurePlayCtx();
+    if (playCtx) nextPlayTime = playCtx.currentTime + 0.28;
+    if (state.apiKey) setTimeout(() => startLiveSession(true), 220);
+  }
+
+  function sampleCameraColor() {
+    if (!camStream || !camVideo.videoWidth) {
+      openCameraWithFacing("environment");
+      setTimeout(sampleCameraColor, 700);
+      return;
+    }
+    const cctx = camCanvas.getContext("2d");
+    cctx.drawImage(camVideo, 0, 0, 64, 64);
+    const px = cctx.getImageData(24, 24, 16, 16).data;
+    let r = 0, g = 0, b = 0, cnt = 0;
+    for (let k = 0; k < px.length; k += 4) { r += px[k]; g += px[k + 1]; b += px[k + 2]; cnt++; }
+    const hex = "#" + [r, g, b].map((v) => Math.round(v / cnt).toString(16).padStart(2, "0")).join("");
+    document.body.classList.remove("theme-rainbow");
+    document.documentElement.style.setProperty("--accent", hex);
+    document.documentElement.style.setProperty("--accent-soft", hex + "33");
+    document.documentElement.style.setProperty("--accent-glow", hex + "99");
+    fireShockwave();
+  }
+
+  /* -------- Interactive Paintable Teacher Whiteboard (Line-by-Line Drawing + PNG Export) -------- */
+  const boardCard = document.getElementById("boardCard");
+  const wbCanvas = document.getElementById("wbCanvas");
+  const wbCtx = wbCanvas.getContext("2d");
+  let wbTool = "pen";
+  let wbColor = "#0f172a";
+  let wbSize = 4;
+  let wbTextColor = "#0f172a";
+  let wbExpanded = false;
+  let wbDrawing = false;
+  let wbAnimTimer = null;
+
+  function clearWb() {
+    wbCtx.fillStyle = boardCard.classList.contains("white-board") ? "#ffffff" : "#070a14";
+    wbCtx.fillRect(0, 0, wbCanvas.width, wbCanvas.height);
+  }
+
+  function showBoardCard(title, steps) {
+    document.getElementById("boardTitle").textContent = (title || "TEACHER BOARD").toUpperCase();
+    boardCard.classList.add("white-board", "open");
+    clearWb();
+    if (wbAnimTimer) clearInterval(wbAnimTimer);
+
+    const list = (Array.isArray(steps) && steps.length)
+      ? steps.slice(0, 7)
+      : ["1. Start with the core idea", "2. Connect the main parts", "3. Apply with one real example"];
+
+    // Animate drawing flowchart boxes + arrows one step at a time like a teacher!
+    let i = 0;
+    const padX = 44;
+    const boxW = wbCanvas.width - padX * 2;
+    const gap = 14;
+    const boxH = Math.min(54, Math.floor((wbCanvas.height - 46 - gap * (list.length - 1)) / list.length));
+
+    wbAnimTimer = setInterval(() => {
+      if (i >= list.length) {
+        clearInterval(wbAnimTimer);
+        return;
+      }
+      const y = 24 + i * (boxH + gap);
+      wbCtx.strokeStyle = "#0284c7";
+      wbCtx.fillStyle = "#f1f5f9";
+      wbCtx.lineWidth = 2.5;
+      wbCtx.beginPath();
+      wbCtx.roundRect(padX, y, boxW, boxH, 10);
+      wbCtx.fill();
+      wbCtx.stroke();
+
+      wbCtx.fillStyle = "#0f172a";
+      wbCtx.font = "600 18px Space Grotesk, sans-serif";
+      wbCtx.textBaseline = "middle";
+      const label = String(list[i]).slice(0, 56);
+      wbCtx.fillText(label, padX + 16, y + boxH / 2);
+
+      if (i < list.length - 1) {
+        const ax = wbCanvas.width / 2;
+        wbCtx.strokeStyle = "#0284c7";
+        wbCtx.lineWidth = 2.5;
+        wbCtx.beginPath();
+        wbCtx.moveTo(ax, y + boxH);
+        wbCtx.lineTo(ax, y + boxH + gap - 2);
+        wbCtx.stroke();
+      }
+      i++;
+    }, 520);
+  }
+
+  function wbPos(e) {
+    const r = wbCanvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - r.left) * (wbCanvas.width / r.width),
+      y: (e.clientY - r.top) * (wbCanvas.height / r.height)
+    };
+  }
+  wbCanvas.addEventListener("pointerdown", (e) => {
+    wbDrawing = true;
+    const p = wbPos(e);
+    wbCtx.beginPath();
+    wbCtx.moveTo(p.x, p.y);
+  });
+  wbCanvas.addEventListener("pointermove", (e) => {
+    if (!wbDrawing) return;
+    const p = wbPos(e);
+    wbCtx.lineCap = "round";
+    wbCtx.lineJoin = "round";
+    wbCtx.strokeStyle = wbTool === "eraser"
+      ? (boardCard.classList.contains("white-board") ? "#ffffff" : "#070a14")
+      : wbColor;
+    wbCtx.globalAlpha = wbTool === "sketch" ? 0.35 : 1.0;
+    wbCtx.lineWidth = wbTool === "eraser" ? wbSize * 3.2 : (wbTool === "sketch" ? wbSize * 2.2 : wbSize);
+    wbCtx.lineTo(p.x, p.y);
+    wbCtx.stroke();
+    wbCtx.globalAlpha = 1.0;
+  });
+  let wbObjects = [];
+  function sendBoardSnapshotToLive() {
+    if (!boardCard.classList.contains("open") || !liveReady || !liveWs || liveWs.readyState !== WebSocket.OPEN) return false;
+    try {
+      const dataUrl = wbCanvas.toDataURL("image/jpeg", 0.72);
+      const b64 = dataUrl.split(",")[1];
+      if (!b64) return false;
+      liveWs.send(JSON.stringify({
+        realtimeInput: { video: { data: b64, mimeType: "image/jpeg" } }
+      }));
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function redrawBoardObjects() {
+    const isLight = boardCard.classList.contains("white-board");
+    wbCtx.fillStyle = isLight ? "#ffffff" : "#070a14";
+    wbCtx.fillRect(0, 0, wbCanvas.width, wbCanvas.height);
+    for (const obj of wbObjects) {
+      const cx = (Number(obj.x ?? 50) / 100) * wbCanvas.width;
+      const cy = (Number(obj.y ?? 50) / 100) * wbCanvas.height;
+      const sz = (Number(obj.size ?? 20) / 100) * Math.min(wbCanvas.width, wbCanvas.height);
+      const col = obj.color || (isLight ? "#e11d48" : "#ff2e4d");
+      wbCtx.save();
+      wbCtx.strokeStyle = col;
+      wbCtx.fillStyle = col;
+      wbCtx.lineWidth = 3.2;
+      wbCtx.lineCap = "round";
+      wbCtx.lineJoin = "round";
+      const sh = String(obj.shape || "circle").toLowerCase();
+      if (sh === "circle") {
+        wbCtx.beginPath(); wbCtx.arc(cx, cy, sz, 0, Math.PI * 2); wbCtx.stroke();
+      } else if (sh === "rect" || sh === "square" || sh === "box") {
+        wbCtx.strokeRect(cx - sz, cy - sz * 0.7, sz * 2, sz * 1.4);
+      } else if (sh === "triangle") {
+        wbCtx.beginPath();
+        wbCtx.moveTo(cx, cy - sz);
+        wbCtx.lineTo(cx + sz, cy + sz * 0.8);
+        wbCtx.lineTo(cx - sz, cy + sz * 0.8);
+        wbCtx.closePath(); wbCtx.stroke();
+      } else if (sh === "arrow" || sh === "line") {
+        wbCtx.beginPath(); wbCtx.moveTo(cx - sz, cy); wbCtx.lineTo(cx + sz, cy); wbCtx.stroke();
+        if (sh === "arrow") {
+          wbCtx.beginPath();
+          wbCtx.moveTo(cx + sz - 12, cy - 8);
+          wbCtx.lineTo(cx + sz, cy);
+          wbCtx.lineTo(cx + sz - 12, cy + 8);
+          wbCtx.stroke();
+        }
+      } else if (sh === "curve" || sh === "wave") {
+        wbCtx.beginPath();
+        wbCtx.moveTo(cx - sz * 1.3, cy);
+        wbCtx.bezierCurveTo(cx - sz * 0.5, cy - sz, cx + sz * 0.5, cy + sz, cx + sz * 1.3, cy);
+        wbCtx.stroke();
+      } else if (sh === "axes" || sh === "graph") {
+        wbCtx.beginPath();
+        wbCtx.moveTo(cx - sz * 1.3, cy + sz * 0.8); wbCtx.lineTo(cx + sz * 1.3, cy + sz * 0.8);
+        wbCtx.moveTo(cx - sz * 1.1, cy + sz); wbCtx.lineTo(cx - sz * 1.1, cy - sz);
+        wbCtx.stroke();
+      } else if (sh === "star") {
+        wbCtx.beginPath();
+        for (let k = 0; k < 10; k++) {
+          const r = k % 2 === 0 ? sz : sz * 0.45;
+          const a = (Math.PI * k) / 5 - Math.PI / 2;
+          if (k === 0) wbCtx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+          else wbCtx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+        }
+        wbCtx.closePath(); wbCtx.stroke();
+      } else if (sh === "heart") {
+        wbCtx.beginPath();
+        wbCtx.moveTo(cx, cy + sz * 0.7);
+        wbCtx.bezierCurveTo(cx - sz * 1.2, cy - sz * 0.1, cx - sz * 0.6, cy - sz, cx, cy - sz * 0.35);
+        wbCtx.bezierCurveTo(cx + sz * 0.6, cy - sz, cx + sz * 1.2, cy - sz * 0.1, cx, cy + sz * 0.7);
+        wbCtx.stroke();
+      }
+      if (obj.label) {
+        wbCtx.font = "600 18px Space Grotesk, sans-serif";
+        wbCtx.textAlign = "center";
+        wbCtx.fillStyle = isLight ? "#0f172a" : "#f8fafc";
+        wbCtx.fillText(String(obj.label).slice(0, 32), cx, sh === "text" ? cy : cy + sz + 22);
+      }
+      wbCtx.restore();
+    }
+    sendBoardSnapshotToLive();
+  }
+
+  function addBoardVectorShape(args) {
+    wbObjects.push({
+      shape: args.shape || "circle",
+      label: args.label || "",
+      color: args.color || "",
+      x: args.x ?? (25 + Math.random() * 50),
+      y: args.y ?? (25 + Math.random() * 50),
+      size: args.size ?? 18
+    });
+    redrawBoardObjects();
+  }
+
+  function removeBoardVectorShape(target) {
+    const t = String(target || "last").toLowerCase().trim();
+    if (!wbObjects.length) return false;
+    if (t === "all") { wbObjects = []; redrawBoardObjects(); return true; }
+    if (t === "last") { wbObjects.pop(); redrawBoardObjects(); return true; }
+    const idx = wbObjects.findIndex((o) =>
+      String(o.label || "").toLowerCase().includes(t) || String(o.shape || "").toLowerCase().includes(t)
+    );
+    if (idx !== -1) { wbObjects.splice(idx, 1); redrawBoardObjects(); return true; }
+    return false;
+  }
+
+  window.addEventListener("pointerup", () => {
+    if (wbDrawing) {
+      wbDrawing = false;
+      setTimeout(sendBoardSnapshotToLive, 180);
+    }
+  });
+
+  document.getElementById("wbPen").addEventListener("click", (e) => { wbTool = "pen"; setToolActive(e.currentTarget); });
+  document.getElementById("wbSketch").addEventListener("click", (e) => { wbTool = "sketch"; setToolActive(e.currentTarget); });
+  document.getElementById("wbEraser").addEventListener("click", (e) => { wbTool = "eraser"; setToolActive(e.currentTarget); });
+  document.getElementById("wbClear").addEventListener("click", clearWb);
+  document.getElementById("wbSize").addEventListener("input", (e) => { wbSize = parseInt(e.target.value, 10) || 4; });
+  document.querySelectorAll(".wb-color").forEach((sw) => {
+    sw.addEventListener("click", () => {
+      wbColor = sw.dataset.c;
+      document.querySelectorAll(".wb-color").forEach((x) => x.classList.remove("active"));
+      sw.classList.add("active");
+    });
+  });
+  document.getElementById("wbSave").addEventListener("click", () => {
+    const a = document.createElement("a");
+    a.download = "maya-whiteboard.png";
+    a.href = wbCanvas.toDataURL("image/png");
+    a.click();
+    showWhisper("Saved whiteboard PNG.", 2200);
+  });
+  function setToolActive(btn) {
+    ["wbPen", "wbSketch", "wbEraser"].forEach((id) => document.getElementById(id).classList.remove("active"));
+    btn.classList.add("active");
+  }
+  document.getElementById("boardThemeBtn").addEventListener("click", () => {
+    boardCard.classList.toggle("white-board");
+    clearWb();
+  });
+  document.getElementById("boardClose").addEventListener("click", () => boardCard.classList.remove("open"));
+
+  function drawCustomBoard(title, shouldClear, shapes) {
+    document.getElementById("boardTitle").textContent = String(title).toUpperCase();
+    boardCard.classList.add("open");
+    if (shouldClear) clearWb();
+    if (wbAnimTimer) clearInterval(wbAnimTimer);
+    let idx = 0;
+    wbAnimTimer = setInterval(() => {
+      if (idx >= shapes.length) { clearInterval(wbAnimTimer); return; }
+      const sh = shapes[idx++] || {};
+      const stroke = sh.color || wbColor || "#0284c7";
+      const fill = sh.fill || "rgba(2,132,199,0.08)";
+      wbCtx.lineWidth = 2.6;
+      wbCtx.strokeStyle = stroke;
+      wbCtx.fillStyle = fill;
+      if (sh.type === "rect") {
+        wbCtx.beginPath();
+        wbCtx.roundRect(sh.x || 40, sh.y || 40, sh.w || 180, sh.h || 56, 10);
+        wbCtx.fill(); wbCtx.stroke();
+        if (sh.text) {
+          wbCtx.fillStyle = wbTextColor || "#0f172a";
+          wbCtx.font = "600 17px Space Grotesk, sans-serif";
+          wbCtx.textBaseline = "middle";
+          wbCtx.fillText(String(sh.text), (sh.x || 40) + 14, (sh.y || 40) + (sh.h || 56) / 2);
+        }
+      } else if (sh.type === "circle") {
+        wbCtx.beginPath();
+        wbCtx.arc(sh.x || 380, sh.y || 220, sh.r || 48, 0, Math.PI * 2);
+        wbCtx.fill(); wbCtx.stroke();
+        if (sh.text) {
+          wbCtx.fillStyle = wbTextColor || "#0f172a";
+          wbCtx.font = "600 16px Space Grotesk, sans-serif";
+          wbCtx.textAlign = "center";
+          wbCtx.fillText(String(sh.text), sh.x || 380, sh.y || 220);
+          wbCtx.textAlign = "left";
+        }
+      } else if (sh.type === "line" || sh.type === "arrow") {
+        const x1 = sh.x || 100, y1 = sh.y || 100, x2 = sh.x2 || 220, y2 = sh.y2 || 100;
+        wbCtx.beginPath();
+        wbCtx.moveTo(x1, y1); wbCtx.lineTo(x2, y2); wbCtx.stroke();
+        if (sh.type === "arrow") {
+          const ang = Math.atan2(y2 - y1, x2 - x1);
+          wbCtx.beginPath();
+          wbCtx.moveTo(x2, y2);
+          wbCtx.lineTo(x2 - 10 * Math.cos(ang - 0.5), y2 - 10 * Math.sin(ang - 0.5));
+          wbCtx.lineTo(x2 - 10 * Math.cos(ang + 0.5), y2 - 10 * Math.sin(ang + 0.5));
+          wbCtx.closePath();
+          wbCtx.fillStyle = stroke;
+          wbCtx.fill();
+        }
+      } else if (sh.type === "text" && sh.text) {
+        wbCtx.fillStyle = sh.color || wbTextColor || "#0f172a";
+        wbCtx.font = "600 18px Space Grotesk, sans-serif";
+        wbCtx.fillText(String(sh.text), sh.x || 40, sh.y || 40);
+      }
+    }, 360);
+  }
+
+  document.getElementById("boardResizeBtn").addEventListener("click", () => {
+    wbExpanded = !wbExpanded;
+    const wrap = document.querySelector(".wb-canvas-wrap");
+    if (wrap) wrap.style.height = wbExpanded ? "360px" : "220px";
+  });
+
+
+  /* -------- Memory Backup Export / Import (never lose memory across updates!) -------- */
+  document.getElementById("exportMemBtn").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify({ memories: state.memories, history: chatHistory }, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "maya-memory-backup.json";
+    a.click();
+  });
+  document.getElementById("importMemBtn").addEventListener("click", () => {
+    document.getElementById("importMemFile").click();
+  });
+  document.getElementById("importMemFile").addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(String(reader.result || "{}"));
+        if (Array.isArray(data.memories)) {
+          state.memories = data.memories;
+          localStorage.setItem("maya_mem_v2", JSON.stringify(state.memories));
+        }
+        if (Array.isArray(data.history)) {
+          chatHistory = data.history;
+          localStorage.setItem("maya_hist_v1", JSON.stringify(chatHistory));
+        }
+        openMemModal();
+        showWhisper("Memory restored.", 2200);
+      } catch (err) {
+        showWhisper("Invalid backup file.", 2200);
+      }
+    };
+    reader.readAsText(file);
+  });
+
+
+  /* -------- Holographic 3D Viewer (Three.js Globe + Sequential 3D Layers + Charts + Live Weather) -------- */
+  const holoCard = document.getElementById("holoCard");
+  const holoTitle = document.getElementById("holoTitle");
+  const holoStage = document.getElementById("holoStage");
+  const holoChartWrap = document.getElementById("holoChartWrap");
+  const holoInfo = document.getElementById("holoInfo");
+  const holoNav = document.getElementById("holoNav");
+  const holoCounter = document.getElementById("holoCounter");
+
+  let holoRaf = null;
+  let holoRenderer = null;
+  let holoChartInst = null;
+  let layerItems = [];
+  let layerIndex = 0;
+  let layerMeshes = [];
+
+  function disposeHolo() {
+    if (holoRaf) { cancelAnimationFrame(holoRaf); holoRaf = null; }
+    if (holoRenderer) {
+      try { holoRenderer.dispose(); } catch (e) {}
+      holoRenderer = null;
+    }
+    holoStage.innerHTML = "";
+    if (holoChartInst) { try { holoChartInst.destroy(); } catch (e) {} holoChartInst = null; }
+  }
+
+  function closeHolo() {
+    disposeHolo();
+    holoCard.classList.remove("open");
+  }
+  document.getElementById("holoClose").addEventListener("click", closeHolo);
+
+  function accentHex() {
+    return getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#38e1ff";
+  }
+
+  function createEarthTexture(accent) {
+    const c = document.createElement("canvas");
+    c.width = 1024;
+    c.height = 512;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#040812";
+    ctx.fillRect(0, 0, c.width, c.height);
+
+    // Subtle lat/lon grid
+    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= 1024; x += 64) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 512); ctx.stroke(); }
+    for (let y = 0; y <= 512; y += 64) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(1024, y); ctx.stroke(); }
+
+    // Stylized recognizable glowing continent polygons (dot-matrix feel)
+    const land = [
+      [[110,90],[250,70],[310,130],[275,210],[225,245],[180,210],[120,165]], // N America
+      [[240,255],[320,270],[350,350],[300,445],[255,390],[230,310]],       // S America
+      [[470,95],[585,80],[610,150],[560,185],[480,175]],                    // Europe
+      [[485,195],[585,195],[625,280],[575,395],[510,365],[475,270]],       // Africa
+      [[595,85],[865,75],[900,190],[790,250],[710,275],[645,215],[595,165]],// Asia
+      [[705,210],[745,215],[750,275],[725,305],[698,265]],                 // India prominence
+      [[790,330],[895,335],[915,405],[830,420],[785,380]]                  // Australia
+    ];
+
+    ctx.fillStyle = accent;
+    ctx.globalAlpha = 0.24;
+    land.forEach((poly) => {
+      ctx.beginPath();
+      poly.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y));
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 0.72;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.globalAlpha = 0.24;
+    });
+    ctx.globalAlpha = 1;
+    // Dotted city glow clusters
+    const hubs = [[722,250],[732,265],[515,135],[250,150],[825,175],[555,245],[845,375]];
+    hubs.forEach(([hx, hy]) => {
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(hx, hy, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    return new THREE.CanvasTexture(c);
+  }
+
+  function createTextSprite(text, color) {
+    const c = document.createElement("canvas");
+    c.width = 512;
+    c.height = 110;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "rgba(6,10,22,0.88)";
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(14, 16, 484, 78, 18);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "700 30px Space Grotesk, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(text).slice(0, 26), 256, 55);
+    const tex = new THREE.CanvasTexture(c);
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(1.5, 0.34, 1);
+    return sp;
+  }
+
+  function openHoloGlobe(label, lat, lon, summary) {
+    disposeHolo();
+    holoChartWrap.style.display = "none";
+    holoStage.style.display = "block";
+    holoNav.style.display = "none";
+    holoTitle.textContent = `GLOBE • ${label.toUpperCase()}`;
+    holoInfo.textContent = summary || `${label} (${lat.toFixed(1)}, ${lon.toFixed(1)})`;
+    holoCard.classList.add("open");
+
+    if (typeof THREE === "undefined") {
+      holoStage.innerHTML = `<div style="display:grid;place-items:center;height:100%;color:var(--accent);font-size:13px;">3D Globe ready on online view</div>`;
+      return;
+    }
+
+    const w = holoStage.clientWidth || 360;
+    const h = holoStage.clientHeight || 225;
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 100);
+    camera.position.z = 3.2;
+
+    holoRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    holoRenderer.setSize(w, h);
+    holoRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    holoStage.appendChild(holoRenderer.domElement);
+
+    const accentStr = accentHex();
+    const col = new THREE.Color(accentStr);
+    const globeGroup = new THREE.Group();
+    scene.add(globeGroup);
+
+    // Textured continent Earth globe
+    const earth = new THREE.Mesh(
+      new THREE.SphereGeometry(1.04, 48, 36),
+      new THREE.MeshBasicMaterial({ map: createEarthTexture(accentStr) })
+    );
+    globeGroup.add(earth);
+
+    // Outer soft atmospheric Fresnel-style rim glow
+    const atmo = new THREE.Mesh(
+      new THREE.SphereGeometry(1.13, 36, 24),
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.14, side: THREE.BackSide })
+    );
+    scene.add(atmo);
+
+    // Dual orbital telemetry rings
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(1.24, 1.26, 72),
+      new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, transparent: true, opacity: 0.42 })
+    );
+    ring.rotation.x = Math.PI / 2.5;
+    scene.add(ring);
+
+    // Pin + glowing beacon + crisp floating label sprite
+    const phi = (90 - lat) * (Math.PI / 180);
+    const theta = (lon + 180) * (Math.PI / 180);
+    const px = -1.07 * Math.sin(phi) * Math.cos(theta);
+    const py = 1.07 * Math.cos(phi);
+    const pz = 1.07 * Math.sin(phi) * Math.sin(theta);
+
+    const pin = new THREE.Mesh(
+      new THREE.SphereGeometry(0.055, 14, 14),
+      new THREE.MeshBasicMaterial({ color: 0xffd166 })
+    );
+    pin.position.set(px, py, pz);
+    globeGroup.add(pin);
+
+    const tag = createTextSprite(label.toUpperCase(), accentStr);
+    tag.position.set(px * 1.28, py * 1.28 + 0.14, pz * 1.28);
+    globeGroup.add(tag);
+
+    globeGroup.rotation.y = -theta + Math.PI / 2;
+
+    function anim() {
+      holoRaf = requestAnimationFrame(anim);
+      globeGroup.rotation.y += 0.0045;
+      ring.rotation.z -= 0.003;
+      holoRenderer.render(scene, camera);
+    }
+    anim();
+  }
+
+  function updateLayerHighlight() {
+    if (!layerItems.length) return;
+    const item = layerItems[layerIndex];
+    holoCounter.textContent = `${layerIndex + 1} / ${layerItems.length}`;
+    const ex = item.example ? ` — e.g. ${item.example}` : "";
+    holoInfo.textContent = `${item.name}: ${item.summary}${ex}`;
+    const col = new THREE.Color(accentHex());
+    layerMeshes.forEach((m, i) => {
+      const active = i === layerIndex;
+      m.material.opacity = active ? 0.88 : 0.16;
+      m.material.color.set(active ? col : new THREE.Color(0x64748b));
+      m.scale.set(active ? 1.08 : 0.94, 1, active ? 1.08 : 0.94);
+    });
+    playCinema("boot");
+  }
+
+  function openHoloLayers(title, layers) {
+    disposeHolo();
+    holoChartWrap.style.display = "none";
+    holoStage.style.display = "block";
+    layerItems = layers.length ? layers : [{ name: "Stage 1", summary: "Core concept", example: "" }];
+    layerIndex = 0;
+    layerMeshes = [];
+    holoTitle.textContent = title.toUpperCase();
+    holoNav.style.display = "flex";
+    holoCard.classList.add("open");
+
+    if (typeof THREE === "undefined") {
+      updateLayerHighlight();
+      return;
+    }
+
+    const w = holoStage.clientWidth || 360;
+    const h = holoStage.clientHeight || 215;
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 100);
+    camera.position.set(0, 1.3, 4.1);
+    camera.lookAt(0, 0, 0);
+
+    holoRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    holoRenderer.setSize(w, h);
+    holoRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    holoStage.appendChild(holoRenderer.domElement);
+
+    const group = new THREE.Group();
+    scene.add(group);
+    const total = layerItems.length;
+    const spacing = Math.min(0.42, 2.0 / Math.max(1, total));
+    const startY = -((total - 1) * spacing) / 2;
+
+    const accentStr = accentHex();
+    layerItems.forEach((item, idx) => {
+      const geo = new THREE.BoxGeometry(2.25, 0.16, 1.45);
+      const labelCanvas = document.createElement("canvas");
+      labelCanvas.width = 512;
+      labelCanvas.height = 128;
+      const lc = labelCanvas.getContext("2d");
+      lc.fillStyle = "#080d1d";
+      lc.fillRect(0, 0, 512, 128);
+      lc.strokeStyle = accentStr;
+      lc.lineWidth = 5;
+      lc.strokeRect(4, 4, 504, 120);
+      lc.fillStyle = "#ffffff";
+      lc.font = "700 30px Space Grotesk, sans-serif";
+      lc.textAlign = "center";
+      lc.textBaseline = "middle";
+      lc.fillText(`${idx + 1}. ${String(item.name || "Layer").slice(0, 22)}`, 256, 64);
+      const slabTex = new THREE.CanvasTexture(labelCanvas);
+
+      const mat = new THREE.MeshBasicMaterial({ color: accentStr, transparent: true, opacity: 0.22 });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.y = startY + idx * spacing;
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geo),
+        new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 })
+      );
+      mesh.add(edges);
+
+      // Crisp non-clipped floating badge directly in front of each slab
+      const cleanName = String(item.name || "Layer").replace(/^\d+\.\s*/, "").slice(0, 22);
+      const badge = createTextSprite(`${idx + 1}. ${cleanName}`, accentStr);
+      badge.scale.set(2.05, 0.36, 1);
+      badge.position.set(0, 0.04, 1.05);
+      mesh.add(badge);
+
+      group.add(mesh);
+      layerMeshes.push(mesh);
+    });
+
+    updateLayerHighlight();
+
+    function anim() {
+      holoRaf = requestAnimationFrame(anim);
+      group.rotation.y += 0.008;
+      holoRenderer.render(scene, camera);
+    }
+    anim();
+  }
+
+  document.getElementById("holoPrev").addEventListener("click", () => {
+    if (!layerItems.length) return;
+    layerIndex = (layerIndex - 1 + layerItems.length) % layerItems.length;
+    updateLayerHighlight();
+  });
+  document.getElementById("holoNext").addEventListener("click", () => {
+    if (!layerItems.length) return;
+    layerIndex = (layerIndex + 1) % layerItems.length;
+    updateLayerHighlight();
+  });
+
+  function openHoloChart(title, type, labels, values, note) {
+    disposeHolo();
+    holoStage.style.display = "none";
+    holoNav.style.display = "none";
+    holoChartWrap.style.display = "block";
+    holoTitle.textContent = title.toUpperCase();
+    holoInfo.textContent = note || "";
+    holoCard.classList.add("open");
+
+    if (typeof Chart === "undefined") {
+      holoInfo.textContent = labels.map((l, i) => `${l}: ${values[i]}`).join(" • ");
+      return;
+    }
+    const col = accentHex();
+    const canvas = document.getElementById("holoChart");
+    holoChartInst = new Chart(canvas, {
+      type: ["bar", "line", "doughnut"].includes(type) ? type : "bar",
+      data: {
+        labels,
+        datasets: [{
+          label: title,
+          data: values,
+          backgroundColor: [col, "#a855f7", "#facc15", "#22c55e", "#ff1e3c", "#3b82f6"],
+          borderColor: col,
+          borderWidth: 2
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: type === "doughnut", labels: { color: "#e2e8f0" } } },
+        scales: type === "doughnut" ? {} : {
+          x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(255,255,255,0.06)" } },
+          y: {
+            ticks: {
+              color: "#cbd5e1",
+              callback: (v) => {
+                const n = Number(v);
+                if (Math.abs(n) >= 1e12) return (n / 1e12).toFixed(1) + "T";
+                if (Math.abs(n) >= 1e9) return (n / 1e9).toFixed(1) + "B";
+                if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(1) + "M";
+                if (Math.abs(n) >= 1e3) return (n / 1e3).toFixed(1) + "K";
+                return n;
+              }
+            },
+            grid: { color: "rgba(255,255,255,0.07)" }
+          }
+        }
+      }
+    });
+  }
+
+
+
+  function openHolo3DModel(modelType, title, summary) {
+    disposeHolo();
+    holoChartWrap.style.display = "none";
+    holoNav.style.display = "none";
+    holoStage.style.display = "block";
+    holoTitle.textContent = (title || modelType).toUpperCase();
+    holoInfo.textContent = summary || "Drag with finger to rotate 360°.";
+    holoCard.classList.add("open");
+    if (typeof THREE === "undefined") return;
+
+    const w = holoStage.clientWidth || 360;
+    const h = holoStage.clientHeight || 225;
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 100);
+    camera.position.set(0, 1.1, 4.3);
+    camera.lookAt(0, 0, 0);
+
+    holoRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    holoRenderer.setSize(w, h);
+    holoRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    holoStage.appendChild(holoRenderer.domElement);
+
+    const accentStr = accentHex();
+    const root = new THREE.Group();
+    scene.add(root);
+    const kind = String(modelType || "atom").toLowerCase();
+    const animators = [];
+
+    if (kind.includes("solar")) {
+      const sun = new THREE.Mesh(new THREE.SphereGeometry(0.45, 24, 24), new THREE.MeshBasicMaterial({ color: 0xffaa22 }));
+      root.add(sun);
+      const specs = [
+        { r: 0.85, s: 0.09, c: 0x94a3b8, sp: 1.9 },
+        { r: 1.25, s: 0.14, c: 0x38bdf8, sp: 1.2 },
+        { r: 1.65, s: 0.12, c: 0xf87171, sp: 0.85 },
+        { r: 2.15, s: 0.21, c: 0xfbbf24, sp: 0.55, ring: true }
+      ];
+      specs.forEach((p, idx) => {
+        const orbit = new THREE.Mesh(new THREE.RingGeometry(p.r - 0.012, p.r + 0.012, 64), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.22 }));
+        orbit.rotation.x = Math.PI / 2;
+        root.add(orbit);
+        const pivot = new THREE.Group();
+        const planet = new THREE.Mesh(new THREE.SphereGeometry(p.s, 18, 18), new THREE.MeshBasicMaterial({ color: p.c }));
+        planet.position.x = p.r;
+        if (p.ring) {
+          const sat = new THREE.Mesh(new THREE.RingGeometry(p.s * 1.4, p.s * 2.1, 32), new THREE.MeshBasicMaterial({ color: 0xfde68a, side: THREE.DoubleSide, transparent: true, opacity: 0.65 }));
+          sat.rotation.x = Math.PI / 2.4;
+          planet.add(sat);
+        }
+        pivot.add(planet);
+        root.add(pivot);
+        animators.push((t) => { pivot.rotation.y = t * p.sp + idx; });
+      });
+    } else if (kind.includes("dna")) {
+      const steps = 18;
+      for (let i = 0; i < steps; i++) {
+        const y = (i - steps / 2) * 0.18;
+        const a = i * 0.48;
+        const x1 = Math.cos(a) * 0.72, z1 = Math.sin(a) * 0.72;
+        const x2 = -x1, z2 = -z1;
+        const s1 = new THREE.Mesh(new THREE.SphereGeometry(0.08, 14, 14), new THREE.MeshBasicMaterial({ color: accentStr }));
+        s1.position.set(x1, y, z1);
+        const s2 = new THREE.Mesh(new THREE.SphereGeometry(0.08, 14, 14), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+        s2.position.set(x2, y, z2);
+        const barGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x1, y, z1), new THREE.Vector3(x2, y, z2)]);
+        const bar = new THREE.Line(barGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45 }));
+        root.add(s1, s2, bar);
+      }
+    } else if (kind.includes("network")) {
+      const nodes = [];
+      for (let i = 0; i < 10; i++) {
+        const a = (Math.PI * 2 * i) / 10;
+        const rad = i === 0 ? 0 : 1.35 + (i % 2) * 0.35;
+        const y = i === 0 ? 0 : ((i % 3) - 1) * 0.45;
+        const pos = new THREE.Vector3(Math.cos(a) * rad, y, Math.sin(a) * rad);
+        const n = new THREE.Mesh(new THREE.OctahedronGeometry(i === 0 ? 0.28 : 0.13), new THREE.MeshBasicMaterial({ color: i === 0 ? accentStr : 0xffffff, wireframe: i !== 0 }));
+        n.position.copy(pos);
+        root.add(n);
+        nodes.push(pos);
+      }
+      for (let i = 1; i < nodes.length; i++) {
+        const g = new THREE.BufferGeometry().setFromPoints([nodes[0], nodes[i]]);
+        root.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: accentStr, transparent: true, opacity: 0.55 })));
+      }
+    } else if (kind.includes("heart")) {
+      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.95, 2), new THREE.MeshBasicMaterial({ color: accentStr, wireframe: true }));
+      const inner = new THREE.Mesh(new THREE.IcosahedronGeometry(0.58, 1), new THREE.MeshBasicMaterial({ color: 0xff4d6d, transparent: true, opacity: 0.45 }));
+      root.add(core, inner);
+      animators.push((t) => { const beat = 1 + Math.pow(Math.max(0, Math.sin(t * 4.2)), 6) * 0.14; root.scale.set(beat, beat, beat); });
+    } else if (kind.includes("engine")) {
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 1.5, 20, 1, true), new THREE.MeshBasicMaterial({ color: accentStr, wireframe: true }));
+      cyl.rotation.z = Math.PI / 2;
+      const rotor = new THREE.Mesh(new THREE.TorusKnotGeometry(0.45, 0.12, 48, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true }));
+      root.add(cyl, rotor);
+      animators.push((t) => { rotor.rotation.x = t * 3.2; });
+    } else {
+      // Default: 3D Atom with nucleus + 3 tilted glowing electron rings
+      const nuc = new THREE.Mesh(new THREE.SphereGeometry(0.32, 20, 20), new THREE.MeshBasicMaterial({ color: accentStr }));
+      root.add(nuc);
+      [0, Math.PI / 3, -Math.PI / 3].forEach((tilt, idx) => {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(1.35, 0.018, 12, 64), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5 }));
+        ring.rotation.x = Math.PI / 2.3;
+        ring.rotation.y = tilt;
+        const elec = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 14), new THREE.MeshBasicMaterial({ color: accentStr }));
+        const piv = new THREE.Group();
+        piv.rotation.x = Math.PI / 2.3;
+        piv.rotation.y = tilt;
+        elec.position.x = 1.35;
+        piv.add(elec);
+        root.add(ring, piv);
+        animators.push((t) => { piv.rotation.z = t * (2.2 + idx * 0.5); });
+      });
+    }
+
+    // Touch-drag 360° orbit rotation directly on holoStage
+    let drag = false, lx = 0, ly = 0;
+    holoRenderer.domElement.onpointerdown = (e) => { drag = true; lx = e.clientX; ly = e.clientY; };
+    holoRenderer.domElement.onpointermove = (e) => {
+      if (!drag) return;
+      root.rotation.y += (e.clientX - lx) * 0.012;
+      root.rotation.x += (e.clientY - ly) * 0.012;
+      lx = e.clientX; ly = e.clientY;
+    };
+    window.addEventListener("pointerup", () => { drag = false; });
+
+    let t = 0;
+    function loop() {
+      holoAnimId = requestAnimationFrame(loop);
+      t += 0.016;
+      if (!drag) root.rotation.y += 0.008;
+      for (const fn of animators) fn(t);
+      holoRenderer.render(scene, camera);
+    }
+    loop();
+  }
+
+  async function openHoloImage(title, prompt) {
+    disposeHolo();
+    holoChartWrap.style.display = "none";
+    holoNav.style.display = "none";
+    holoStage.style.display = "grid";
+    holoStage.style.placeItems = "center";
+    holoTitle.textContent = title.toUpperCase();
+    holoInfo.textContent = `Generating: ${prompt}`;
+    holoCard.classList.add("open");
+    holoStage.innerHTML = `<div style="color:var(--accent);font-size:13px;">Generating image...</div>`;
+
+    try {
+      const mRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(state.apiKey)}`);
+      const mData = mRes.ok ? await mRes.json() : { models: [] };
+      const all = mData.models || [];
+      const imgModel =
+        all.find((m) => /gemini-.*-image/i.test(m.name) && (m.supportedGenerationMethods || []).includes("generateContent")) ||
+        all.find((m) => /imagen/i.test(m.name));
+
+      function loadFallbackArt(pText) {
+        const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(pText + ", cinematic ultra detailed dark studio lighting")}?width=768&height=512&nologo=true&seed=${Math.floor(Math.random() * 99999)}`;
+        holoStage.innerHTML = `<div style="color:var(--accent);font-size:12.5px;">Rendering visual...</div>`;
+        const img = document.createElement("img");
+        img.crossOrigin = "anonymous";
+        img.style.cssText = "width:100%;height:100%;object-fit:contain;border-radius:10px;";
+        img.onload = () => {
+          holoStage.innerHTML = "";
+          holoStage.appendChild(img);
+          holoInfo.textContent = pText;
+        };
+        img.onerror = () => {
+          holoStage.innerHTML = `<div style="padding:14px;text-align:center;color:var(--muted);font-size:12.5px;">Image service temporarily busy. Try again in a moment.</div>`;
+        };
+        img.src = url;
+      }
+
+      if (!imgModel) {
+        loadFallbackArt(prompt);
+        return;
+      }
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/${imgModel.name}:generateContent?key=${encodeURIComponent(state.apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseModalities: ["IMAGE", "TEXT"] }
+          })
+        }
+      );
+      if (!res.ok) {
+        // Free-tier Gemini image quota exceeded (429) -> seamlessly render via keyless fallback!
+        loadFallbackArt(prompt);
+        return;
+      }
+      const data = await res.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const imgPart = parts.find((p) => p?.inlineData?.data && (p.inlineData.mimeType || "").startsWith("image/"));
+      if (!imgPart) {
+        holoStage.innerHTML = `<div style="padding:14px;text-align:center;color:var(--muted);font-size:12.5px;">No image returned.</div>`;
+        return;
+      }
+      holoStage.innerHTML = "";
+      const img = document.createElement("img");
+      img.src = `data:${imgPart.inlineData.mimeType};base64,${imgPart.inlineData.data}`;
+      img.style.cssText = "width:100%;height:100%;object-fit:contain;border-radius:10px;";
+      holoStage.appendChild(img);
+      holoInfo.textContent = prompt;
+    } catch (e) {
+      holoStage.innerHTML = `<div style="padding:14px;text-align:center;color:#f87171;font-size:12.5px;">Image request failed.</div>`;
+    }
+  }
+
+  async function openHoloWeather(city, lat, lon) {
+    disposeHolo();
+    holoStage.style.display = "none";
+    holoChartWrap.style.display = "none";
+    holoNav.style.display = "none";
+    holoTitle.textContent = `WEATHER • ${city.toUpperCase()}`;
+    holoInfo.textContent = "Loading live weather...";
+    holoCard.classList.add("open");
+    try {
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("Weather unavailable");
+      const data = await res.json();
+      const cw = data.current_weather;
+      holoInfo.textContent = `${city}: ${cw.temperature}°C • Wind ${cw.windspeed} km/h`;
+    } catch (e) {
+      holoInfo.textContent = `Couldn't fetch live weather for ${city}.`;
+    }
+  }
+
+  /* -------- Direct Cinematic Opening Into Three-Tomoe Sharingan -------- */
+  window.addEventListener("load", () => {
+    setTimeout(() => {
+      document.body.classList.remove("entering");
+      fireShockwave();
+      playCinema("boot");
+      if (!state.apiKey) {
+        setTimeout(openKeyModal, 750);
+      } else {
+        setTimeout(() => startLiveSession(true), 600);
+      }
+    }, 80);
+  });
+
+  document.getElementById("wordmark").addEventListener("click", () => {
+    document.body.classList.add("entering");
+    setTimeout(() => {
+      document.body.classList.remove("entering");
+      fireShockwave();
+      playCinema("boot");
+    }, 100);
+  });
+</script>
+
+<script>
+(() => {
+  // Pitch Slider wiring
+  const pSlider = document.getElementById("pitchSlider");
+  const pVal = document.getElementById("pitchVal");
+  if (pSlider && pVal) {
+    const saved = parseFloat(localStorage.getItem("maya_pitch") || "1.05");
+    pSlider.value = String(saved);
+    pVal.textContent = saved.toFixed(2) + "x";
+    pSlider.addEventListener("input", () => {
+      const v = parseFloat(pSlider.value) || 1.05;
+      pVal.textContent = v.toFixed(2) + "x";
+      if (typeof state !== "undefined") state.voicePitch = v;
+      try { localStorage.setItem("maya_pitch", String(v)); } catch (e) {}
+    });
+  }
+
+  // Creative SVG Drawing & Coloring Engine onto Whiteboard Canvas
+  window.renderSvgOnBoard = function(title, svgCode) {
+    const titleEl = document.getElementById("boardTitle");
+    const canvas = document.getElementById("wbCanvas");
+    const card = document.getElementById("boardCard");
+    if (!canvas) return;
+    if (titleEl) titleEl.textContent = String(title || "DRAWING").toUpperCase();
+    const ctx = canvas.getContext("2d");
+    const isLight = card && card.classList.contains("white-board");
+    ctx.fillStyle = isLight ? "#ffffff" : "#070a14";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    let clean = String(svgCode || "").trim();
+    if (!clean.includes("<svg")) {
+      clean = `<svg viewBox="0 0 600 420" xmlns="http://www.w3.org/2000/svg">${clean}</svg>`;
+    }
+    if (!clean.includes("xmlns=")) {
+      clean = clean.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+    }
+    const blob = new Blob([clean], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      const pad = 20;
+      const scale = Math.min((canvas.width - pad * 2) / (img.width || 600), (canvas.height - pad * 2) / (img.height || 420));
+      const dw = (img.width || 600) * scale;
+      const dh = (img.height || 420) * scale;
+      ctx.drawImage(img, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+  };
+
+  // Live Internet Fact-Checker (DuckDuckGo Instant Answer + Wikipedia Summary)
+  window.runLiveFactCheck = async function(claim) {
+    const q = String(claim || "").trim();
+    if (!q) return { ok: false, error: "Empty claim" };
+    const findings = [];
+    try {
+      const ddg = await fetch(`https://api.duckduckgo.com/?q=${encodeURIComponent(q)}&format=json&no_html=1&skip_disambig=1`);
+      if (ddg.ok) {
+        const j = await ddg.json();
+        if (j.AbstractText) findings.push("DuckDuckGo: " + j.AbstractText);
+        else if (j.RelatedTopics && j.RelatedTopics[0] && j.RelatedTopics[0].Text) {
+          findings.push("DuckDuckGo: " + j.RelatedTopics[0].Text);
+        }
+      }
+    } catch (e) {}
+    try {
+      const wSearch = await fetch(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&origin=*&srlimit=2`);
+      if (wSearch.ok) {
+        const wj = await wSearch.json();
+        const hits = (wj.query && wj.query.search) || [];
+        for (const h of hits) {
+          const cleanSnip = String(h.snippet || "").replace(/<[^>]+>/g, "");
+          findings.push(`Wikipedia (${h.title}): ${cleanSnip}`);
+        }
+      }
+    } catch (e) {}
+    return {
+      ok: true,
+      claim: q,
+      sources: findings.length ? findings : ["No exact instant article matched—use your verified knowledge and clearly tell the user if the claim sounds misleading or unverified."]
+    };
+  };
+
+  // Native Android MediaProjection Screen Vision Receiver (streams live Reel/App frames into Gemini Live!)
+  window.onNativeScreenFrame = function(b64Jpeg) {
+    try {
+      if (!b64Jpeg || typeof liveReady === "undefined" || !liveReady || !liveWs || liveWs.readyState !== WebSocket.OPEN) return;
+      liveWs.send(JSON.stringify({
+        realtimeInput: { video: { data: b64Jpeg, mimeType: "image/jpeg" } }
+      }));
+    } catch (e) {}
+  };
+})();
+</script>
+
+</body>
+</html>

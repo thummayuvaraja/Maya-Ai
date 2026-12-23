@@ -1,3 +1,4 @@
--keepattributes *Annotation*
--keep class okhttp3.** { *; }
--dontwarn okhttp3.**
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepattributes JavascriptInterface

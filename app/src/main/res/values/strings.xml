@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Maya</string>
+    <string name="accessibility_desc">Lets Maya tap, scroll, type, and guide you across apps by voice. Automatically pauses inside banking, UPI, and password apps.</string>
 </resources>
