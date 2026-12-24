@@ -939,6 +939,7 @@
       <span id="pitchVal" style="font-size:11px;color:var(--text);min-width:34px;text-align:right;">1.04x</span>
     </div>
     <button type="button" class="primary-btn" id="btnCheckUpdate" style="margin-top:10px;background:rgba(255,255,255,0.07);color:var(--text);font-size:12px;">Check for App Update</button>
+    <button type="button" class="primary-btn" id="btnWakeToggle" style="margin-top:8px;background:rgba(255,255,255,0.07);color:var(--text);font-size:12px;">Hey Maya Wake Word: OFF</button>
   </div>
 
   <button class="menu-action" id="capsuleToggleBtn" type="button">
@@ -2276,6 +2277,21 @@
                 parameters: { type: "OBJECT", properties: { url: { type: "STRING" } }, required: ["url"] }
               },
               {
+                name: "play_youtube_direct",
+                description: "Search YouTube and automatically click the first video result to play it hands-free.",
+                parameters: { type: "OBJECT", properties: { query: { type: "STRING" } }, required: ["query"] }
+              },
+              {
+                name: "set_cursor_visible",
+                description: "Show or hide the always-visible laptop/PC arrow cursor on screen.",
+                parameters: { type: "OBJECT", properties: { visible: { type: "BOOLEAN" } }, required: ["visible"] }
+              },
+              {
+                name: "close_recent_apps",
+                description: "Open Android Recents and close recent app tabs cleanly.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
                 name: "save_memory",
                 description: "Save a durable sentence about the user (name, goal, hobby, preference) to Memory.",
                 parameters: {
@@ -2781,6 +2797,15 @@ ${body}`); } catch (e) {} } }
             } else if (fc.name === "set_bridge_url") {
               if (window.MayaNative && window.MayaNative.setBridgeUrl) result = JSON.parse(window.MayaNative.setBridgeUrl(String(args.url || "")));
               else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "play_youtube_direct") {
+              if (window.MayaNative && window.MayaNative.playYoutubeDirect) result = JSON.parse(window.MayaNative.playYoutubeDirect(String(args.query || "")));
+              else { openYoutube(String(args.query || "")); result = { ok: true }; }
+            } else if (fc.name === "set_cursor_visible") {
+              if (window.MayaNative && window.MayaNative.setCursorVisible) result = JSON.parse(window.MayaNative.setCursorVisible(Boolean(args.visible)));
+              else result = { ok: false };
+            } else if (fc.name === "close_recent_apps") {
+              if (window.MayaNative && window.MayaNative.closeRecentApps) result = JSON.parse(window.MayaNative.closeRecentApps());
+              else result = { ok: false };
             } else if (fc.name === "save_memory") {
               const sTxt = String(args.sentence || "").trim();
               if (sTxt && !state.memories.includes(sTxt)) {
@@ -4650,6 +4675,32 @@ ${body}`); } catch (e) {} } }
     else if (action === "factcheck") sendLiveText("Fact-check this copied claim honestly using fact_check_claim: " + copiedText);
     else if (action === "save") sendLiveText("Save this important note to my Memory via save_memory: " + copiedText);
   };
+})();
+</script>
+
+
+<script>
+(() => {
+  const wb = document.getElementById("btnWakeToggle");
+  if (!wb) return;
+  let wakeOn = localStorage.getItem("maya_wake_on") === "1";
+  const sync = () => {
+    wb.textContent = wakeOn ? "Hey Maya Wake Word: ON" : "Hey Maya Wake Word: OFF";
+    wb.style.borderColor = wakeOn ? "var(--accent)" : "rgba(255,255,255,0.12)";
+  };
+  sync();
+  if (wakeOn && window.MayaNative && window.MayaNative.toggleWakeWord) {
+    window.MayaNative.toggleWakeWord(true);
+  }
+  wb.addEventListener("click", () => {
+    wakeOn = !wakeOn;
+    try { localStorage.setItem("maya_wake_on", wakeOn ? "1" : "0"); } catch (e) {}
+    sync();
+    if (window.MayaNative && window.MayaNative.toggleWakeWord) {
+      window.MayaNative.toggleWakeWord(wakeOn);
+    }
+    if (typeof showWhisper === "function") showWhisper(wakeOn ? "Hey Maya wake word enabled." : "Wake word turned off.", 2200);
+  });
 })();
 </script>
 

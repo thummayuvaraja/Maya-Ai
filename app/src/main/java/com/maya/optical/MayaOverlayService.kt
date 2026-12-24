@@ -8,7 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
+import android.animation.ValueAnimator
 import android.graphics.Paint
+import android.graphics.Path
+import android.widget.ImageView
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -47,12 +50,14 @@ class MayaOverlayService : Service() {
         const val ACTION_APPROVE = "com.maya.optical.OVERLAY_APPROVE"
         const val ACTION_HUD_STATE = "com.maya.optical.OVERLAY_HUD_STATE"
         const val ACTION_SMART_CHIP = "com.maya.optical.OVERLAY_SMART_CHIP"
+        const val ACTION_CURSOR_VISIBLE = "com.maya.optical.OVERLAY_CURSOR_VISIBLE"
 
         private const val CH_ID = "maya_overlay_ch"
         private const val AUTO_OFF_MS = 10 * 60 * 1000L
 
         @Volatile var isRunning: Boolean = false
         @Volatile var isPaused: Boolean = false
+        @Volatile var userHidOverlay: Boolean = false
         @Volatile var onTogglePauseFromOverlay: ((Boolean) -> Unit)? = null
         @Volatile var onApprovalDecision: ((String, Boolean) -> Unit)? = null
         @Volatile var onSmartChipAction: ((String, String) -> Unit)? = null
@@ -94,6 +99,11 @@ class MayaOverlayService : Service() {
         fun updateSubtitle(ctx: Context, text: String) {
             if (!isRunning || !Settings.canDrawOverlays(ctx)) return
             ctx.startService(Intent(ctx, MayaOverlayService::class.java).setAction(ACTION_SUBTITLE).putExtra("text", text))
+        }
+
+        fun setCursorVisible(ctx: Context, visible: Boolean) {
+            if (!isRunning || !Settings.canDrawOverlays(ctx)) return
+            ctx.startService(Intent(ctx, MayaOverlayService::class.java).setAction(ACTION_CURSOR_VISIBLE).putExtra("visible", visible))
         }
 
         fun setSubtitlesVisible(ctx: Context, visible: Boolean) {
@@ -148,6 +158,8 @@ class MayaOverlayService : Service() {
     private var statusText: TextView? = null
     private var subtitleBox: TextView? = null
     private var guideView: View? = null
+    private var cursorView: PcArrowCursorView? = null
+    private var cursorEnabled: Boolean = true
     private var approvalView: View? = null
     private var accentColor: Int = Color.parseColor("#FF1F3D")
     private var subtitlesEnabled: Boolean = true
@@ -223,7 +235,19 @@ class MayaOverlayService : Service() {
                     intent.getStringExtra("detail") ?: ""
                 )
             }
+            ACTION_CURSOR_VISIBLE -> {
+                cursorEnabled = intent.getBooleanExtra("visible", true)
+                cursorView?.visibility = if (cursorEnabled) View.VISIBLE else View.GONE
+            }
             ACTION_CURSOR -> {
+                ensurePcCursor()
+                cursorView?.glideTo(
+                    intent.getFloatExtra("x", 540f),
+                    intent.getFloatExtra("y", 960f),
+                    intent.getStringExtra("label") ?: ""
+                )
+            }
+            "NOOP_OLD_CURSOR" -> {
                 showReticle(
                     intent.getFloatExtra("x", 540f),
                     intent.getFloatExtra("y", 960f),
@@ -257,13 +281,10 @@ class MayaOverlayService : Service() {
         statusText?.setTextColor(color)
         orbDot?.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            if (isPaused) {
-                setColor(Color.TRANSPARENT)
-                setStroke(4, color)
-            } else {
-                setColor(color)
-            }
+            setColor(Color.BLACK)
+            setStroke(if (isPaused) 2 else 5, color)
         }
+        orbDot?.alpha = if (isPaused) 0.55f else 1.0f
         (rootWrap?.getChildAt(0)?.background as? GradientDrawable)?.setStroke(2, color)
     }
 
@@ -287,11 +308,14 @@ class MayaOverlayService : Service() {
             }
         }
 
-        val dot = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(24, 24).apply { rightMargin = 14 }
+        val dot = ImageView(this).apply {
+            setImageResource(R.drawable.ic_widget_maya)
+            layoutParams = LinearLayout.LayoutParams(92, 92).apply { rightMargin = 12 }
+            setPadding(4, 4, 4, 4)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(accentColor)
+                setColor(Color.BLACK)
+                setStroke(4, accentColor)
             }
         }
         orbDot = dot
@@ -421,6 +445,7 @@ class MayaOverlayService : Service() {
             wm.addView(outer, params)
             rootWrap = outer
             refreshOrbVisuals()
+            ensurePcCursor()
         } catch (_: Throwable) {}
     }
 
@@ -589,6 +614,8 @@ class MayaOverlayService : Service() {
         handler.removeCallbacksAndMessages(null)
         removeGuide()
         removeApproval()
+        cursorView?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
+        cursorView = null
         rootWrap?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
         rootWrap = null
         super.onDestroy()
@@ -697,6 +724,83 @@ class MayaOverlayService : Service() {
                 canvas.drawRoundRect(r.left.toFloat(), r.top.toFloat(), r.left + w, r.top + 32f, 8f, 8f, tagBg)
                 canvas.drawText(s, r.left + 8f, r.top + 24f, tagTxt)
             }
+        }
+    }
+
+    private fun ensurePcCursor() {
+        if (cursorView != null || !Settings.canDrawOverlays(this)) return
+        val cv = PcArrowCursorView(this, accentColor)
+        cv.visibility = if (cursorEnabled) View.VISIBLE else View.GONE
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        )
+        try {
+            wm.addView(cv, params)
+            cursorView = cv
+        } catch (_: Throwable) {}
+    }
+
+    private class PcArrowCursorView(ctx: Context, private val ringColor: Int) : View(ctx) {
+        private var cx = ctx.resources.displayMetrics.widthPixels * 0.52f
+        private var cy = ctx.resources.displayMetrics.heightPixels * 0.48f
+        private var rippleR = 0f
+        private var rippleAlpha = 0
+
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; style = Paint.Style.FILL
+        }
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 3.2f; strokeJoin = Paint.Join.ROUND
+        }
+        private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ringColor; style = Paint.Style.STROKE; strokeWidth = 4.5f
+        }
+
+        fun glideTo(nx: Float, ny: Float, label: String) {
+            val sx = cx; val sy = cy
+            ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 260L
+                addUpdateListener { a ->
+                    val f = a.animatedValue as Float
+                    cx = sx + (nx - sx) * f
+                    cy = sy + (ny - sy) * f
+                    if (f > 0.72f) {
+                        val rf = (f - 0.72f) / 0.28f
+                        rippleR = 14f + rf * 34f
+                        rippleAlpha = ((1f - rf) * 220).toInt()
+                    } else {
+                        rippleAlpha = 0
+                    }
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (rippleAlpha > 5) {
+                ripplePaint.alpha = rippleAlpha
+                canvas.drawCircle(cx, cy, rippleR, ripplePaint)
+            }
+            // Crisp laptop/PC arrow pointer scaled cleanly to phone density
+            val s = resources.displayMetrics.density * 0.95f
+            val path = Path().apply {
+                moveTo(cx, cy)
+                lineTo(cx, cy + 22f * s)
+                lineTo(cx + 5.5f * s, cy + 16.5f * s)
+                lineTo(cx + 9.5f * s, cy + 25f * s)
+                lineTo(cx + 12.8f * s, cy + 23.5f * s)
+                lineTo(cx + 8.8f * s, cy + 15f * s)
+                lineTo(cx + 15.5f * s, cy + 15f * s)
+                close()
+            }
+            canvas.drawPath(path, fillPaint)
+            canvas.drawPath(path, borderPaint)
         }
     }
 }

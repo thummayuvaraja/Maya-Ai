@@ -202,8 +202,18 @@ class MainActivity : AppCompatActivity() {
         if (needed.isNotEmpty()) permLauncher.launch(needed.toTypedArray())
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_ASSIST || intent.getBooleanExtra("auto_listen", false)) {
+            webView.evaluateJavascript("window.onNativeWakeMaya && window.onNativeWakeMaya();", null)
+        }
+    }
+
     override fun onPause() {
         super.onPause()
+        if (!MayaOverlayService.userHidOverlay && Settings.canDrawOverlays(this)) {
+            MayaOverlayService.start(this)
+        }
         if (MayaOverlayService.isRunning) {
             try {
                 if (wakeLock?.isHeld == false) wakeLock?.acquire(10 * 60 * 1000L)
@@ -324,8 +334,10 @@ class MainActivity : AppCompatActivity() {
                     startActivity(i)
                     return JSONObject().put("ok", false).put("error", "Grant Display Over Other Apps permission.").toString()
                 }
+                MayaOverlayService.userHidOverlay = false
                 MayaOverlayService.start(this@MainActivity)
             } else {
+                MayaOverlayService.userHidOverlay = true
                 MayaOverlayService.stop(this@MainActivity)
             }
             return JSONObject().put("ok", true).put("showing", show).toString()
@@ -428,8 +440,37 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun toggleWakeWord(enabled: Boolean): String {
-            val ok = wakeWord?.setEnabled(enabled) ?: false
-            return JSONObject().put("ok", ok).put("wakeWord", enabled).toString()
+            if (enabled) MayaWakeService.start(this@MainActivity) else MayaWakeService.stop(this@MainActivity)
+            return JSONObject().put("ok", true).put("wakeWord", enabled).toString()
+        }
+
+        @JavascriptInterface
+        fun setCursorVisible(visible: Boolean): String {
+            MayaOverlayService.setCursorVisible(this@MainActivity, visible)
+            return JSONObject().put("ok", true).put("cursorVisible", visible).toString()
+        }
+
+        @JavascriptInterface
+        fun closeRecentApps(): String {
+            val svc = MayaAccessibilityService.instance
+                ?: return JSONObject().put("ok", false).put("error", "Enable Maya Controls.").toString()
+            svc.globalNav("recents")
+            taskHandler.postDelayed({
+                svc.tapByText("Close all") || svc.tapByText("Clear all") || svc.scroll("up")
+            }, 900L)
+            return JSONObject().put("ok", true).toString()
+        }
+
+        @JavascriptInterface
+        fun playYoutubeDirect(query: String): String {
+            val res = executor.searchInApp("youtube", query)
+            taskHandler.postDelayed({
+                val svc = MayaAccessibilityService.instance ?: return@postDelayed
+                val dm = resources.displayMetrics
+                // Tap first video result cleanly with gliding PC cursor!
+                svc.tap(dm.widthPixels * 0.5f, dm.heightPixels * 0.34f, "PLAY")
+            }, 2200L)
+            return res.toString()
         }
 
         @JavascriptInterface

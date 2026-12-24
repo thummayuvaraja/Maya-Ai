@@ -23,16 +23,40 @@ import org.json.JSONObject
 
 class MayaActionExecutor(private val ctx: Context) {
 
+    private fun editDist(a: String, b: String): Int {
+        val dp = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            var prev = dp[0]; dp[0] = i
+            for (j in 1..b.length) {
+                val tmp = dp[j]
+                dp[j] = minOf(dp[j] + 1, dp[j - 1] + 1, prev + if (a[i - 1] == b[j - 1]) 0 else 1)
+                prev = tmp
+            }
+        }
+        return dp[b.length]
+    }
+
     fun openApp(name: String): JSONObject {
         val q = name.trim().lowercase()
         val pm = ctx.packageManager
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = pm.queryIntentActivities(launcher, 0)
-        val hit = apps.firstOrNull {
-            val label = it.loadLabel(pm).toString().lowercase()
-            val pkg = it.activityInfo.packageName.lowercase()
-            label == q || pkg == q || label.contains(q) || pkg.contains(q)
-        }
+        val allApps = pm.queryIntentActivities(launcher, 0)
+        // Filter out hidden/cloned dual apps unless user explicitly asked for 'clone'
+        val apps = if (q.contains("clone") || q.contains("dual")) allApps else allApps.filter {
+            val lbl = it.loadLabel(pm).toString().lowercase()
+            !lbl.contains("clone") && !lbl.contains("dual") && !lbl.contains("parallel")
+        }.ifEmpty { allApps }
+
+        // Strict priority: 1) Exact label match, 2) Starts-with match, 3) Contains match, 4) Fuzzy Levenshtein (AutoTune -> OuterTune!)
+        val hit = apps.firstOrNull { it.loadLabel(pm).toString().trim().lowercase() == q }
+            ?: apps.firstOrNull { it.loadLabel(pm).toString().trim().lowercase().startsWith(q) }
+            ?: apps.firstOrNull {
+                val lbl = it.loadLabel(pm).toString().lowercase()
+                val pkg = it.activityInfo.packageName.lowercase()
+                lbl.contains(q) || pkg.contains(q)
+            }
+            ?: apps.minByOrNull { editDist(q, it.loadLabel(pm).toString().trim().lowercase()) }
+                ?.takeIf { editDist(q, it.loadLabel(pm).toString().trim().lowercase()) <= 3 }
         return if (hit != null) {
             val launch = pm.getLaunchIntentForPackage(hit.activityInfo.packageName)
             if (launch != null) {

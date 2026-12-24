@@ -11,11 +11,9 @@ import android.os.Build
 import android.telephony.TelephonyManager
 
 /**
- * Automatically pauses Maya the millisecond:
- * - An incoming or outgoing carrier call starts (RINGING / OFFHOOK)
- * - A WhatsApp / Instagram / Telegram call or video recording grabs Android AudioFocus
- * - The phone screen turns OFF (Pocket Guard)
- * When the call ends (IDLE / AUDIOFOCUS_GAIN), keeps Maya quiet and re-arms "Hey Maya" wake word if enabled.
+ * v3.0 Fixed Call Guard:
+ * Pauses Maya ONLY during real carrier calls or VoIP calls (WhatsApp/IG/Telegram MODE_IN_COMMUNICATION / MODE_RINGTONE / MODE_IN_CALL).
+ * NEVER kills Maya when YouTube, Instagram Reels, or Music apps play audio!
  */
 class MayaCallAudioGuard(
     private val ctx: Context,
@@ -30,14 +28,16 @@ class MayaCallAudioGuard(
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 val mode = audioManager.mode
                 val isCall = mode == AudioManager.MODE_RINGTONE ||
                     mode == AudioManager.MODE_IN_CALL ||
                     mode == AudioManager.MODE_IN_COMMUNICATION
-                if (isCall) wasInCall = true
-                onPauseNow(if (isCall) "call" else "audio_focus")
+                // ONLY pause on actual phone/VoIP calls — never disconnect on YouTube/Reels/Spotify!
+                if (isCall) {
+                    wasInCall = true
+                    onPauseNow("call")
+                }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 if (wasInCall) {
@@ -61,10 +61,6 @@ class MayaCallAudioGuard(
                         onCallEndedRearm()
                     }
                 }
-                Intent.ACTION_SCREEN_OFF -> {
-                    // Pocket Guard: stop mic when screen locks so Maya never listens in pocket
-                    onPauseNow("screen_off")
-                }
             }
         }
     }
@@ -74,7 +70,6 @@ class MayaCallAudioGuard(
         registered = true
         val filter = IntentFilter().apply {
             addAction(TelephonyManager.ACTION_PHONE_STATE_CHANGED)
-            addAction(Intent.ACTION_SCREEN_OFF)
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

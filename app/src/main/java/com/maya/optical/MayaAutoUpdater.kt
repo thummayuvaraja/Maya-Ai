@@ -37,7 +37,7 @@ class MayaAutoUpdater(private val ctx: Context) {
                 val body = conn.inputStream.bufferedReader().readText()
                 val rel = JSONObject(body)
                 val tag = rel.optString("tag_name", "")
-                val remoteCode = Regex("""\d+""").find(tag)?.value?.toIntOrNull() ?: 0
+                val remoteCode = Regex("\d+").find(tag)?.value?.toIntOrNull() ?: 0
                 val releaseName = rel.optString("name", tag)
                 val assets = rel.optJSONArray("assets")
                 var apkUrl = ""
