@@ -56,13 +56,16 @@ class MayaLiveService : Service() {
             "models/gemini-2.5-flash-native-audio-preview-12-2025"
         )
 
-        fun start(ctx: Context, autoGreet: Boolean = false) {
-            try {
+        fun start(ctx: Context, autoGreet: Boolean = false): Boolean {
+            return try {
                 val i = Intent(ctx, MayaLiveService::class.java)
                     .setAction(ACTION_START)
                     .putExtra("auto_greet", autoGreet)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
-            } catch (_: Throwable) {}
+                true
+            } catch (_: Throwable) {
+                false
+            }
         }
 
         fun stop(ctx: Context) {
@@ -303,7 +306,12 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
             if (obj.has("setupComplete")) {
                 setupComplete = true
                 MayaOverlayService.setHudState(this, "listen")
-                startMicCapture()
+                MayaOverlayService.updateSubtitle(this, "Listening...")
+                mainHandler.postDelayed({
+                    if (currentSubtitle.isEmpty()) MayaOverlayService.updateSubtitle(this, "")
+                }, 1400L)
+                // Slight 240ms settle after startForeground so WebView mic is 100% released -> ZERO mic conflict!
+                mainHandler.postDelayed({ if (!destroyed) startMicCapture() }, 240L)
                 if (wantAutoGreet) {
                     wantAutoGreet = false
                     sendGreetingTrigger()

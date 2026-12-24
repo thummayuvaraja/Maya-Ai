@@ -76,7 +76,14 @@ class MayaWakeService : Service() {
                 MayaOverlayService.start(this)
                 MayaOverlayService.setCursorVisible(this, true)
                 MayaOverlayService.setPausedState(this, false)
-                MayaLiveService.start(this, autoGreet = true)
+                val ok = MayaLiveService.start(this, autoGreet = true)
+                if (!ok) {
+                    val i = Intent(this, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        putExtra("auto_listen", true)
+                    }
+                    startActivity(i)
+                }
             } else {
                 val i = Intent(this, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)

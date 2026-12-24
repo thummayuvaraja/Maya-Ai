@@ -222,6 +222,12 @@ class MainActivity : AppCompatActivity() {
         if (wasBgLive) {
             MayaLiveService.stop(this)
         }
+        // Auto-arm persistent silent "Hey Maya" Wake Word from foreground (default ON once mic granted)
+        val prefs = getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
+        val wakeWanted = prefs.getBoolean("wake_enabled", true)
+        if (wakeWanted && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && !MayaWakeService.running) {
+            MayaWakeService.start(this)
+        }
         val savedHex = getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
             .getString("accent_hex", MayaOverlayService.currentAccentHex) ?: "#FF1F3D"
         if (this::webView.isInitialized) {
@@ -253,12 +259,9 @@ class MainActivity : AppCompatActivity() {
             if (!MayaOverlayService.userHidOverlay && Settings.canDrawOverlays(this)) {
                 MayaOverlayService.start(this)
             }
-            // Brief 220ms handoff delay so WebView socket is 100% closed -> ZERO two-voice overlap!
-            taskHandler.postDelayed({
-                if (!MayaOverlayService.appInForeground && !MayaLiveService.isRunning) {
-                    MayaLiveService.start(this, autoGreet = false)
-                }
-            }, 220L)
+            // CRITICAL Android 14-17 fix: start microphone FGS IMMEDIATELY inside onPause() (0ms delay!)
+            // so Android never blocks it with ForegroundServiceStartNotAllowedException!
+            MayaLiveService.start(this, autoGreet = false)
         }
     }
 
@@ -479,6 +482,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun toggleWakeWord(enabled: Boolean): String {
+            getSharedPreferences("maya_prefs", Context.MODE_PRIVATE).edit().putBoolean("wake_enabled", enabled).apply()
             if (enabled) MayaWakeService.start(this@MainActivity) else MayaWakeService.stop(this@MainActivity)
             return JSONObject().put("ok", true).put("wakeWord", enabled).toString()
         }

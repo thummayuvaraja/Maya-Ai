@@ -425,10 +425,16 @@ class MayaOverlayService : Service() {
                             lastTapMs = now
                             handler.postDelayed({
                                 if (lastTapMs == now) {
-                                    isPaused = !isPaused
-                                    refreshOrbVisuals()
-                                    onTogglePauseFromOverlay?.invoke(isPaused)
-                                    MayaLiveService.updatePaused(isPaused)
+                                    if (!MayaLiveService.isRunning && !appInForeground) {
+                                        isPaused = false
+                                        refreshOrbVisuals()
+                                        MayaLiveService.start(this@MayaOverlayService, autoGreet = false)
+                                    } else {
+                                        isPaused = !isPaused
+                                        refreshOrbVisuals()
+                                        onTogglePauseFromOverlay?.invoke(isPaused)
+                                        MayaLiveService.updatePaused(isPaused)
+                                    }
                                 }
                             }, 330L)
                         }

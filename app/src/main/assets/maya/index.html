@@ -956,7 +956,7 @@
       </div>
     </div>
     <button type="button" class="primary-btn" id="btnCheckUpdate" style="margin-top:10px;background:rgba(255,255,255,0.07);color:var(--text);font-size:12px;">Check for App Update</button>
-    <button type="button" class="primary-btn" id="btnWakeToggle" style="margin-top:8px;background:rgba(255,255,255,0.07);color:var(--text);font-size:12px;">Hey Maya Wake Word: OFF</button>
+    <button type="button" class="primary-btn" id="btnWakeToggle" style="margin-top:8px;background:rgba(255,255,255,0.07);color:var(--text);font-size:12px;">Hey Maya Wake Word: ON</button>
   </div>
 
   <button class="menu-action" id="capsuleToggleBtn" type="button">
@@ -4812,7 +4812,7 @@ ${body}`); } catch (e) {} } }
   if (!wb) return;
   let wakeOn = localStorage.getItem("maya_wake_on") === "1";
   const sync = () => {
-    wb.textContent = wakeOn ? "Hey Maya Wake Word: ON" : "Hey Maya Wake Word: OFF";
+    wb.textContent = wakeOn ? "Hey Maya Wake Word: ON" : "Hey Maya Wake Word: ON";
     wb.style.borderColor = wakeOn ? "var(--accent)" : "rgba(255,255,255,0.12)";
   };
   sync();
