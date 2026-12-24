@@ -47,7 +47,7 @@ class MayaLiveService : Service() {
         private const val CH_ID = "maya_live_bg_ch"
 
         @Volatile var isRunning: Boolean = false
-        @Volatile var isPaused: Boolean = false
+        @Volatile private var pausedState: Boolean = false
         @Volatile private var activeInstance: MayaLiveService? = null
 
         private val MODEL_CANDIDATES = listOf(
@@ -69,7 +69,7 @@ class MayaLiveService : Service() {
         }
 
         fun setPaused(paused: Boolean) {
-            isPaused = paused
+            pausedState = paused
             if (paused) activeInstance?.audioPlayer?.stopAndFlush()
         }
     }
@@ -98,7 +98,7 @@ class MayaLiveService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
-        isPaused = false
+        pausedState = false
         activeInstance = this
         executor = MayaActionExecutor(this)
         audioPlayer = MayaAudioPlayer()
@@ -119,8 +119,8 @@ class MayaLiveService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_PAUSE -> {
-                isPaused = intent.getBooleanExtra("paused", false)
-                if (isPaused) audioPlayer?.stopAndFlush()
+                pausedState = intent.getBooleanExtra("paused", false)
+                if (pausedState) audioPlayer?.stopAndFlush()
                 return START_STICKY
             }
             else -> {
@@ -484,7 +484,7 @@ CRITICAL HANDS-FREE RULES:
                 val buf = ByteArray(3200) // ~100ms chunks at 16kHz PCM16
                 while (micRunning.get() && !destroyed) {
                     val read = rec.read(buf, 0, buf.size)
-                    if (read > 0 && !isPaused && setupComplete) {
+                    if (read > 0 && !pausedState && setupComplete) {
                         val b64 = Base64.encodeToString(buf, 0, read, Base64.NO_WRAP)
                         val chunk = JSONObject().put(
                             "realtimeInput", JSONObject().put(
