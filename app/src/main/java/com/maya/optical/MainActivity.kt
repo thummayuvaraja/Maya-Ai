@@ -11,6 +11,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import org.json.JSONArray
 import android.provider.Settings
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
@@ -29,6 +33,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var executor: MayaActionExecutor
     private var screenVision: MayaScreenVision? = null
+    private var wakeWord: MayaWakeWord? = null
+    private var callGuard: MayaCallAudioGuard? = null
+    private var wakeWordWantedAfterCall: Boolean = false
+    private var wakeLock: PowerManager.WakeLock? = null
+    private lateinit var vaultMacros: MayaVaultAndMacros
+    private lateinit var updater: MayaAutoUpdater
+    private lateinit var nativeAudio: MayaAudioPlayer
+    private var smartSensors: MayaSmartSensors? = null
+    private val taskHandler = Handler(Looper.getMainLooper())
+    @Volatile private var planGeneration: Int = 0
+    @Volatile private var agentStepWaitMs: Long = 1050L
 
     private val screenCastLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -48,6 +63,92 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         executor = MayaActionExecutor(this)
+        callGuard = MayaCallAudioGuard(
+            this,
+            onPauseNow = { reason ->
+                runOnUiThread {
+                    planGeneration++
+                    taskHandler.removeCallbacksAndMessages(null)
+                    if (wakeWord?.enabled == true) {
+                        wakeWordWantedAfterCall = true
+                        wakeWord?.setEnabled(false)
+                    }
+                    MayaOverlayService.setPausedState(this, true)
+                    webView.evaluateJavascript("window.onNativeCallPause && window.onNativeCallPause('$reason');", null)
+                }
+            },
+            onCallEndedRearm = {
+                runOnUiThread {
+                    if (wakeWordWantedAfterCall) {
+                        wakeWordWantedAfterCall = false
+                        wakeWord?.setEnabled(true)
+                    }
+                }
+            }
+        ).also { it.start() }
+        MayaBlocklist.loadCustom(this)
+        vaultMacros = MayaVaultAndMacros(this)
+        // Physical Touch Override: auto-cancel queued agent taps the millisecond user touches screen!
+        MayaAccessibilityService.onUserPhysicalTouch = {
+            if (planGeneration > 0) {
+                planGeneration++
+                taskHandler.removeCallbacksAndMessages(null)
+            }
+        }
+        // Clipboard Smart-Chip action handler
+        MayaOverlayService.onSmartChipAction = { act, txt ->
+            val safe = txt.take(300).replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
+            runOnUiThread {
+                webView.evaluateJavascript("window.onNativeSmartChip && window.onNativeSmartChip('$act', '$safe');", null)
+            }
+        }
+        // Quiet Clipboard Watcher for Smart-Chips (links / long notes, skips OTPs)
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.addPrimaryClipChangedListener {
+                val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+                if (clip.length >= 24 && !MayaBlocklist.isOtpOrSensitiveText(clip) && MayaOverlayService.isRunning) {
+                    MayaOverlayService.showSmartChip(this, clip.take(40), clip)
+                }
+            }
+        } catch (_: Throwable) {}
+        updater = MayaAutoUpdater(this)
+        nativeAudio = MayaAudioPlayer()
+        smartSensors = MayaSmartSensors(
+            this,
+            onLowBattery = { pct ->
+                runOnUiThread {
+                    screenVision?.stop()
+                    MayaOverlayService.stop(this)
+                    webView.evaluateJavascript("window.onNativeLowBattery && window.onNativeLowBattery($pct);", null)
+                }
+            },
+            onDoubleShake = {
+                runOnUiThread {
+                    planGeneration++
+                    taskHandler.removeCallbacksAndMessages(null)
+                    MayaSfx.playChime()
+                    webView.evaluateJavascript("window.onNativeDoubleShake && window.onNativeDoubleShake();", null)
+                }
+            }
+        ).also { it.start() }
+        MayaOverlayService.onApprovalDecision = { reqId, approved ->
+            runOnUiThread {
+                webView.evaluateJavascript("window.onNativeApproval && window.onNativeApproval('$reqId', $approved);", null)
+            }
+        }
+        wakeWord = MayaWakeWord(this) {
+            runOnUiThread {
+                MayaOverlayService.start(this)
+                MayaOverlayService.setPausedState(this, false)
+                webView.evaluateJavascript("window.onNativeWakeMaya && window.onNativeWakeMaya();", null)
+            }
+        }
+        MayaOverlayService.onTogglePauseFromOverlay = { paused ->
+            runOnUiThread {
+                webView.evaluateJavascript("window.onNativePauseToggle && window.onNativePauseToggle($paused);", null)
+            }
+        }
         screenVision = MayaScreenVision(this) { b64 ->
             runOnUiThread {
                 webView.evaluateJavascript("window.onNativeScreenFrame && window.onNativeScreenFrame('$b64');", null)
@@ -75,6 +176,10 @@ class MainActivity : AppCompatActivity() {
         }
         setContentView(webView)
         webView.loadUrl("file:///android_asset/maya/index.html")
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Maya::LiveAudioLock")
+        } catch (_: Throwable) {}
     }
 
     private fun requestRuntimePermissions() {
@@ -82,7 +187,8 @@ class MainActivity : AppCompatActivity() {
         listOf(
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.CAMERA,
-            Manifest.permission.READ_CONTACTS
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.READ_PHONE_STATE
         ).forEach {
             if (ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED) {
                 needed.add(it)
@@ -94,6 +200,25 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (needed.isNotEmpty()) permLauncher.launch(needed.toTypedArray())
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (MayaOverlayService.isRunning) {
+            try {
+                if (wakeLock?.isHeld == false) wakeLock?.acquire(10 * 60 * 1000L)
+                webView.onResume()
+                webView.resumeTimers()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    override fun onDestroy() {
+        callGuard?.stop()
+        smartSensors?.stop()
+        if (this::nativeAudio.isInitialized) nativeAudio.release()
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Throwable) {}
+        super.onDestroy()
     }
 
     override fun onBackPressed() {
@@ -257,6 +382,316 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 JSONObject().put("ok", false).put("error", e.message ?: "Clipboard unavailable").toString()
             }
+        }
+
+        @JavascriptInterface
+        fun updateFloatingSubtitle(text: String) {
+            MayaOverlayService.updateSubtitle(this@MainActivity, text)
+        }
+
+        @JavascriptInterface
+        fun setFloatingSubtitlesVisible(visible: Boolean): String {
+            MayaOverlayService.setSubtitlesVisible(this@MainActivity, visible)
+            return JSONObject().put("ok", true).put("visible", visible).toString()
+        }
+
+        @JavascriptInterface
+        fun setOverlayColor(hex: String) {
+            MayaOverlayService.setAccentColor(this@MainActivity, hex)
+        }
+
+        @JavascriptInterface
+        fun setOverlayPaused(paused: Boolean) {
+            MayaOverlayService.setPausedState(this@MainActivity, paused)
+        }
+
+        @JavascriptInterface
+        fun clearNotifications(): String {
+            val svc = MayaAccessibilityService.instance
+                ?: return JSONObject().put("ok", false).put("error", "Enable Maya Controls in Accessibility settings.").toString()
+            return JSONObject().put("ok", svc.clearNotifications()).toString()
+        }
+
+        @JavascriptInterface
+        fun closePanel(): String {
+            val svc = MayaAccessibilityService.instance
+                ?: return JSONObject().put("ok", false).put("error", "Enable Maya Controls in Accessibility settings.").toString()
+            return JSONObject().put("ok", svc.closeSystemPanel()).toString()
+        }
+
+        @JavascriptInterface
+        fun copyScreenText(fromHint: String, toHint: String): String {
+            val svc = MayaAccessibilityService.instance
+                ?: return JSONObject().put("ok", false).put("error", "Enable Maya Controls in Accessibility settings.").toString()
+            return svc.copyVisibleText(fromHint, toHint).toString()
+        }
+
+        @JavascriptInterface
+        fun toggleWakeWord(enabled: Boolean): String {
+            val ok = wakeWord?.setEnabled(enabled) ?: false
+            return JSONObject().put("ok", ok).put("wakeWord", enabled).toString()
+        }
+
+        @JavascriptInterface
+        fun editFieldAction(op: String, newText: String): String {
+            val svc = MayaAccessibilityService.instance
+                ?: return JSONObject().put("ok", false).put("error", "Enable Maya Controls in Accessibility settings.").toString()
+            return svc.editFieldAction(op, newText).toString()
+        }
+
+        @JavascriptInterface
+        fun captureDocumentText(): String {
+            val svc = MayaAccessibilityService.instance
+                ?: return JSONObject().put("ok", false).put("error", "Enable Maya Controls in Accessibility settings.").toString()
+            return svc.captureVisibleDocumentText().toString()
+        }
+
+        @JavascriptInterface
+        fun lookupContact(query: String): String {
+            return executor.lookupContact(query).toString()
+        }
+
+        @JavascriptInterface
+        fun setBrightness(percent: Int): String {
+            return executor.setBrightness(percent).toString()
+        }
+
+        @JavascriptInterface
+        fun openIrRemote(): String {
+            return executor.openIrRemote().toString()
+        }
+
+        @JavascriptInterface
+        fun setReminder(title: String, hour: Int, minute: Int): String {
+            return executor.setReminder(title, hour, minute).toString()
+        }
+
+        /**
+         * Autonomous Multi-Step Command Queue:
+         * Accepts a JSON array of steps (e.g. open_app -> wait -> tap_text -> type -> scroll -> read_screen)
+         * and executes them sequentially with realistic 950ms UI settle pauses — zero user hand-holding!
+         */
+        @JavascriptInterface
+        fun cancelTaskPlan(): String {
+            planGeneration++
+            taskHandler.removeCallbacksAndMessages(null)
+            return JSONObject().put("ok", true).put("cancelled", true).toString()
+        }
+
+        @JavascriptInterface
+        fun runTaskPlan(stepsJson: String): String {
+            return try {
+                val arr = JSONArray(stepsJson)
+                val myGen = ++planGeneration
+                taskHandler.removeCallbacksAndMessages(null)
+                val maxSteps = minOf(arr.length(), 25)
+                var delay = 0L
+                var lastSig = ""
+                var unchanged = 0
+                for (i in 0 until maxSteps) {
+                    val step = arr.getJSONObject(i)
+                    val act = step.optString("action", "").lowercase()
+                    val arg = step.optString("arg", "")
+                    val waitMs = step.optLong("wait_ms", agentStepWaitMs).coerceIn(300L, 4000L)
+                    taskHandler.postDelayed({
+                        if (planGeneration != myGen) return@postDelayed
+                        val svc = MayaAccessibilityService.instance
+                        val sig = svc?.getScreenSignature() ?: ""
+                        if (i > 1 && sig.isNotEmpty() && sig == lastSig) {
+                            unchanged++
+                            if (unchanged >= 4) {
+                                planGeneration++
+                                taskHandler.removeCallbacksAndMessages(null)
+                                return@postDelayed
+                            }
+                        } else {
+                            unchanged = 0
+                        }
+                        lastSig = sig
+                        when (act) {
+                            "open_app" -> executor.openApp(arg)
+                            "search_in_app" -> executor.searchInApp(step.optString("app", "google"), arg)
+                            "tap_text" -> svc?.tapByText(arg)
+                            "type" -> svc?.typeText(arg, step.optBoolean("submit", true))
+                            "scroll" -> svc?.scroll(arg.ifBlank { "down" })
+                            "back", "home", "notifications", "quick_settings", "close_panel" -> svc?.globalNav(act)
+                            "clear_notifications" -> svc?.clearNotifications()
+                            "media" -> executor.mediaControl(arg)
+                            "open_ir" -> executor.openIrRemote()
+                            "settings" -> executor.setDeviceControl("settings", arg)
+                            "paste", "cut", "select_all", "rewrite" -> svc?.editFieldAction(act, arg)
+                            "screenshot" -> svc?.takeScreenshotNow()
+                            "vault_inject" -> {
+                                val v = vaultMacros.getVaultValue(arg)
+                                if (v != null) svc?.typeText(v, false)
+                            }
+                        }
+                    }, delay)
+                    delay += waitMs
+                }
+                JSONObject().put("ok", true).put("scheduledSteps", maxSteps).toString()
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).put("error", e.message ?: "Invalid plan").toString()
+            }
+        }
+
+        @JavascriptInterface fun showNumberedBoxes(): String =
+            MayaAccessibilityService.instance?.showNumberedBoxes()?.toString()
+                ?: JSONObject().put("ok", false).put("error", "Enable Maya Controls.").toString()
+
+        @JavascriptInterface fun scrollToText(query: String): String =
+            MayaAccessibilityService.instance?.scrollToText(query)?.toString()
+                ?: JSONObject().put("ok", false).put("error", "Enable Maya Controls.").toString()
+
+        @JavascriptInterface fun dragAndDrop(x1: Float, y1: Float, x2: Float, y2: Float): String =
+            JSONObject().put("ok", MayaAccessibilityService.instance?.dragAndDrop(x1, y1, x2, y2) ?: false).toString()
+
+        @JavascriptInterface fun pinchZoom(zoomIn: Boolean): String =
+            JSONObject().put("ok", MayaAccessibilityService.instance?.pinchZoom(zoomIn) ?: false).toString()
+
+        @JavascriptInterface fun takeScreenshot(): String =
+            JSONObject().put("ok", MayaAccessibilityService.instance?.takeScreenshotNow() ?: false).toString()
+
+        @JavascriptInterface fun appendOrClearField(op: String, text: String): String =
+            JSONObject().put("ok", MayaAccessibilityService.instance?.appendOrClearField(op, text) ?: false).toString()
+
+        @JavascriptInterface fun getDeviceInfo(): String = executor.getDeviceInfo().toString()
+        @JavascriptInterface fun listInstalledApps(): String = executor.listInstalledApps().toString()
+        @JavascriptInterface fun openAppInfo(name: String): String = executor.openAppInfo(name).toString()
+        @JavascriptInterface fun exportMarkdown(filename: String, content: String): String = executor.exportMarkdown(filename, content).toString()
+
+        @JavascriptInterface fun vaultSave(key: String, value: String): String = vaultMacros.saveVaultItem(key, value).toString()
+        @JavascriptInterface fun vaultListKeys(): String = JSONObject().put("ok", true).put("keys", vaultMacros.listVaultKeys()).toString()
+        @JavascriptInterface fun vaultInject(key: String): String {
+            val v = vaultMacros.getVaultValue(key) ?: return JSONObject().put("ok", false).put("error", "Key not found in local vault.").toString()
+            val ok = MayaAccessibilityService.instance?.typeText(v, false) ?: false
+            return JSONObject().put("ok", ok).put("injectedKey", key).toString()
+        }
+
+        @JavascriptInterface fun macroSave(name: String, stepsJson: String): String = vaultMacros.saveMacro(name, stepsJson).toString()
+        @JavascriptInterface fun macroList(): String = JSONObject().put("ok", true).put("macros", vaultMacros.listMacros()).toString()
+        @JavascriptInterface fun macroReplay(name: String): String {
+            val steps = vaultMacros.getMacro(name) ?: return JSONObject().put("ok", false).put("error", "Macro not found.").toString()
+            return runTaskPlan(steps)
+        }
+
+        @JavascriptInterface fun requestApprovalCard(reqId: String, title: String, detail: String): String {
+            MayaOverlayService.showApprovalCard(this@MainActivity, reqId, title, detail)
+            return JSONObject().put("ok", true).put("reqId", reqId).toString()
+        }
+
+        @JavascriptInterface fun manageBlocklist(action: String, appHint: String): String {
+            return when (action.lowercase()) {
+                "add" -> JSONObject().put("ok", MayaBlocklist.addCustom(this@MainActivity, appHint)).put("blocked", MayaBlocklist.listCustom()).toString()
+                "remove" -> JSONObject().put("ok", MayaBlocklist.removeCustom(this@MainActivity, appHint)).put("blocked", MayaBlocklist.listCustom()).toString()
+                else -> JSONObject().put("ok", true).put("blocked", MayaBlocklist.listCustom()).toString()
+            }
+        }
+
+        @JavascriptInterface fun callTermuxBridge(command: String): String = vaultMacros.callTermuxBridge(command).toString()
+
+        @JavascriptInterface
+        fun checkAppUpdate() {
+            updater.checkForUpdate { res ->
+                val safeJson = res.toString().replace("\\", "\\\\").replace("'", "\\'")
+                runOnUiThread {
+                    webView.evaluateJavascript("window.onNativeUpdateCheck && window.onNativeUpdateCheck('$safeJson');", null)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun downloadAndInstallUpdate(apkUrl: String) {
+            updater.downloadAndInstall(
+                apkUrl,
+                onProgress = { pct ->
+                    runOnUiThread {
+                        webView.evaluateJavascript("window.onNativeUpdateProgress && window.onNativeUpdateProgress($pct);", null)
+                    }
+                },
+                onError = { err ->
+                    val safe = err.replace("'", "")
+                    runOnUiThread {
+                        webView.evaluateJavascript("window.onNativeUpdateError && window.onNativeUpdateError('$safe');", null)
+                    }
+                }
+            )
+        }
+
+        @JavascriptInterface
+        fun setAgentSpeed(mode: String): String {
+            agentStepWaitMs = when (mode.lowercase().trim()) {
+                "turbo", "fast" -> 450L
+                "deliberate", "slow", "safe" -> 2000L
+                else -> 1050L
+            }
+            return JSONObject().put("ok", true).put("speed", mode).put("stepMs", agentStepWaitMs).toString()
+        }
+
+        @JavascriptInterface
+        fun setHudState(stateName: String) {
+            MayaOverlayService.setHudState(this@MainActivity, stateName)
+        }
+
+        @JavascriptInterface
+        fun getPhoneHealth(): String = executor.getPhoneHealth().toString()
+
+        @JavascriptInterface
+        fun loadSkillPlaybook(name: String): String {
+            val clean = name.lowercase().replace(Regex("[^a-z0-9_]"), "")
+            val file = if (clean.endsWith(".md")) clean else "$clean.md"
+            return try {
+                val txt = assets.open("maya/skills/$file").bufferedReader().use { it.readText() }
+                JSONObject().put("ok", true).put("skill", clean).put("playbook", txt).toString()
+            } catch (_: Exception) {
+                JSONObject().put("ok", false).put("available", JSONArray(listOf("coloros_settings", "youtube_best_pick", "study_exam", "creator_post"))).toString()
+            }
+        }
+
+        @JavascriptInterface
+        fun rememberUiLesson(appKey: String, lesson: String): String = vaultMacros.saveUiLesson(appKey, lesson).toString()
+
+        @JavascriptInterface
+        fun getUiLessons(appKey: String): String = vaultMacros.getUiLessons(appKey).toString()
+
+        @JavascriptInterface
+        fun setBridgeUrl(url: String): String = vaultMacros.setBridgeUrl(url).toString()
+
+        @JavascriptInterface
+        fun recordDemo(action: String, macroName: String): String {
+            return when (action.lowercase().trim()) {
+                "start" -> {
+                    MayaAccessibilityService.demoSteps.clear()
+                    MayaAccessibilityService.recordingDemo = true
+                    JSONObject().put("ok", true).put("recording", true).toString()
+                }
+                "stop" -> {
+                    MayaAccessibilityService.recordingDemo = false
+                    val arr = JSONArray()
+                    MayaAccessibilityService.demoSteps.forEach { arr.put(it) }
+                    val saved = if (macroName.isNotBlank() && arr.length() > 0) {
+                        vaultMacros.saveMacro(macroName, arr.toString()).optBoolean("ok")
+                    } else false
+                    JSONObject().put("ok", true).put("stepsRecorded", arr.length()).put("savedAs", macroName).put("saved", saved).toString()
+                }
+                else -> JSONObject().put("ok", false).toString()
+            }
+        }
+
+        @JavascriptInterface
+        fun exportAllNativeData(): String = vaultMacros.exportAllJson().toString()
+
+        @JavascriptInterface
+        fun importAllNativeData(json: String): String = vaultMacros.importAllJson(json).toString()
+
+        @JavascriptInterface
+        fun playPcm24k(b64: String) {
+            nativeAudio.enqueueBase64Pcm(b64)
+        }
+
+        @JavascriptInterface
+        fun stopPcmAudio() {
+            nativeAudio.stopAndFlush()
         }
     }
 }

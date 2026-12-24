@@ -761,6 +761,21 @@
     height: 195px;
     margin-top: 6px;
   }
+
+  /* v2.1 Crystal-Clear Mic ON (Lit Color) vs OFF (Blank Outline) */
+  .c-btn.mic {
+    background: transparent !important;
+    border: 1.6px solid rgba(255,255,255,0.28) !important;
+    color: rgba(255,255,255,0.72) !important;
+    transition: all 0.22s ease;
+  }
+  .c-btn.mic.active {
+    background: var(--accent) !important;
+    border-color: var(--accent) !important;
+    color: #ffffff !important;
+    box-shadow: 0 0 18px var(--accent-soft) !important;
+  }
+
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -862,6 +877,13 @@
   <footer class="dock">
     <form class="capsule" id="cmdForm">
       <input id="cmdInput" type="text" placeholder="Ask Maya..." autocomplete="off" />
+      <label class="c-btn mic" id="attachBtn" title="Attach PDF, Photo, Video, or Text" style="display:grid;place-items:center;cursor:pointer;">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+        <input type="file" id="mayaFileInput" accept=".pdf,.txt,.md,.csv,image/*,video/*" style="display:none;" />
+      </label>
       <button type="button" class="c-btn mic" id="camBtn" aria-label="Camera">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
@@ -896,10 +918,10 @@
   <div class="d-group">
     <span class="d-label">Female Voices</span>
     <div class="voice-list" id="voiceList">
-      <button class="v-chip active" data-voice="Zephyr">Sam</button>
+      <button class="v-chip active" data-voice="Aoede">Maya</button>
+      <button class="v-chip" data-voice="Zephyr">Sam</button>
       <button class="v-chip" data-voice="Leda">Aksa</button>
-      <button class="v-chip" data-voice="Aoede">Zoya</button>
-      <button class="v-chip" data-voice="Kore">Diya</button>
+      <button class="v-chip" data-voice="Kore">Zoya</button>
     </div>
   </div>
 
@@ -913,9 +935,10 @@
     </div>
     <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
       <span style="font-size:10px;letter-spacing:0.14em;color:rgba(255,255,255,0.55);">VOICE PITCH</span>
-      <input id="pitchSlider" type="range" min="0.95" max="1.12" step="0.01" value="1.05" style="flex:1;accent-color:var(--accent);" />
-      <span id="pitchVal" style="font-size:11px;color:var(--text);min-width:34px;text-align:right;">1.05x</span>
+      <input id="pitchSlider" type="range" min="0.95" max="1.12" step="0.01" value="1.04" style="flex:1;accent-color:var(--accent);" />
+      <span id="pitchVal" style="font-size:11px;color:var(--text);min-width:34px;text-align:right;">1.04x</span>
     </div>
+    <button type="button" class="primary-btn" id="btnCheckUpdate" style="margin-top:10px;background:rgba(255,255,255,0.07);color:var(--text);font-size:12px;">Check for App Update</button>
   </div>
 
   <button class="menu-action" id="capsuleToggleBtn" type="button">
@@ -949,6 +972,30 @@
     <input class="d-input" id="userNameInput" type="text" placeholder="Your name (so Maya calls you by name)" style="margin-bottom:10px;" />
     <input class="d-input" id="keyInput" type="password" placeholder="Paste Gemini API key (AIza...)" />
     <button class="primary-btn" id="saveKeyBtn">Activate</button>
+  </div>
+</div>
+
+
+<!-- v2.5 In-App GitHub Auto-Update Modal -->
+<div class="modal-bg" id="updateModal" style="z-index:9999;">
+  <div class="modal">
+    <div class="drawer-head">
+      <span class="drawer-title" id="updTitle">MAYA UPDATE AVAILABLE</span>
+      <button class="close-btn" id="closeUpdModal" aria-label="Close">✕</button>
+    </div>
+    <div id="updDesc" style="font-size:13px;color:var(--muted);margin-bottom:14px;line-height:1.5;">
+      A newer version of Maya is ready to install right inside the app.
+    </div>
+    <div id="updProgWrap" style="display:none;margin-bottom:14px;">
+      <div style="height:6px;border-radius:999px;background:rgba(255,255,255,0.1);overflow:hidden;">
+        <div id="updProgBar" style="height:100%;width:0%;background:var(--accent);transition:width 0.2s ease;"></div>
+      </div>
+      <div id="updProgTxt" style="font-size:11px;color:var(--muted);margin-top:6px;text-align:right;">Downloading 0%...</div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <button class="primary-btn" id="updLaterBtn" style="background:rgba(255,255,255,0.08);color:var(--text);">Update Later</button>
+      <button class="primary-btn" id="updNowBtn">Update Now</button>
+    </div>
   </div>
 </div>
 
@@ -1061,8 +1108,9 @@
   const state = {
     shape: "sharingan",
     color: "cyan",
-    voice: "Zephyr",
-    voicePitch: parseFloat(localStorage.getItem("maya_pitch") || "1.05"),
+    voice: "Aoede",
+    voicePitch: parseFloat(localStorage.getItem("maya_pitch") || "1.04"),
+    convoMode: localStorage.getItem("maya_cmode") || "bestfriend",
     apiKey: "",
     activeModel: "",
     memories: [],
@@ -1277,11 +1325,26 @@
   function clearAudioQueue() {
     activeSources.forEach((src) => { try { src.stop(); } catch (e) {} });
     activeSources = [];
+    if (window.MayaNative && window.MayaNative.stopPcmAudio) window.MayaNative.stopPcmAudio();
     if (playCtx) nextPlayTime = playCtx.currentTime;
     document.body.classList.remove("speaking");
   }
 
   function schedulePcm24k(b64) {
+    // Inside Android APK: stream raw bit-for-bit 24kHz PCM directly to hardware AudioTrack (zero Web Audio distortion!)
+    if (window.MayaNative && window.MayaNative.playPcm24k) {
+      window.MayaNative.playPcm24k(b64);
+      document.body.classList.add("speaking");
+      pulseIrisRing(0.55);
+      clearTimeout(window._nativeSpeakFade);
+      window._nativeSpeakFade = setTimeout(() => {
+        document.body.classList.remove("speaking");
+        pulseIrisRing(0);
+      }, 420);
+      return;
+    }
+
+    // Browser Preview: pure raw 24kHz PCM (zero DSP filters, zero resampling, tiny 2ms anti-click fade)
     const ctx = ensurePlayCtx();
     if (!ctx) return;
     const bin = atob(b64);
@@ -1297,13 +1360,25 @@
       float32[k] = sample / 32768;
     }
 
+    const fadeN = Math.min(48, Math.floor(len / 4));
+    for (let i = 0; i < fadeN; i++) {
+      const w = i / fadeN;
+      float32[i] *= w;
+      float32[len - 1 - i] *= w;
+    }
+
     const buf = ctx.createBuffer(1, len, 24000);
     buf.getChannelData(0).set(float32);
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    const rate = Math.max(0.92, Math.min(1.15, Number(state.voicePitch || 1.05)));
+    const rate = Math.max(0.95, Math.min(1.12, Number(state.voicePitch || 1.04)));
     src.playbackRate.value = rate;
-    src.connect(ctx.destination);
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 7200;
+    lp.Q.value = 0.45;
+    src.connect(lp);
+    lp.connect(ctx.destination);
     const startAt = Math.max(ctx.currentTime + 0.14, nextPlayTime);
     src.start(startAt);
     nextPlayTime = startAt + (buf.duration / rate);
@@ -1522,7 +1597,7 @@
                 description: "Directly switch Maya's active voice model immediately without asking the user to tap.",
                 parameters: {
                   type: "OBJECT",
-                  properties: { voice: { type: "STRING", description: "One of: Sam, Aksa, Zoya, Diya (female) or Aarav, Kabir, Rohan, Veer (male)" } },
+                  properties: { voice: { type: "STRING", description: "One of: Maya, Sam, Aksa, Zoya (female) or Aarav, Kabir, Rohan, Veer (male)" } },
                   required: ["voice"]
                 }
               },
@@ -1957,6 +2032,250 @@
                 parameters: { type: "OBJECT", properties: {} }
               },
               {
+                name: "set_floating_subtitles",
+                description: "Show or hide the compact 2-line floating subtitles box on the Home Screen overlay.",
+                parameters: { type: "OBJECT", properties: { visible: { type: "BOOLEAN" } }, required: ["visible"] }
+              },
+              {
+                name: "clear_notifications",
+                description: "Clear all notifications in the Android notification shade.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "close_panel",
+                description: "Close the Android Quick Settings, Bluetooth, or Notification shade cleanly before opening Settings or another app.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "copy_screen_text",
+                description: "Copy visible text from the current screen to clipboard, optionally from a start phrase to an end phrase.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    from_hint: { type: "STRING" },
+                    to_hint: { type: "STRING" }
+                  }
+                }
+              },
+              {
+                name: "toggle_wake_word",
+                description: "Turn 'Hey Maya / Hi Maya / Hello Maya' wake-word listening ON or OFF (strictly off unless user enables it).",
+                parameters: { type: "OBJECT", properties: { enabled: { type: "BOOLEAN" } }, required: ["enabled"] }
+              },
+              {
+                name: "run_task_plan",
+                description: "Execute a whole multi-step passage of commands automatically line by line without stopping to ask the user (e.g. open Drive -> tap PDF -> scroll, or open Chrome -> search -> tap result, or open Settings -> Bluetooth/Hotspot -> tap). Each step has {action: 'open_app'|'search_in_app'|'tap_text'|'type'|'scroll'|'back'|'home'|'close_panel'|'clear_notifications'|'media'|'open_ir'|'settings'|'paste'|'cut'|'select_all'|'rewrite', arg: string, app?: string, wait_ms?: number}.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    steps_json: { type: "STRING", description: "JSON array of step objects" }
+                  },
+                  required: ["steps_json"]
+                }
+              },
+              {
+                name: "live_web_answer",
+                description: "Silently look up real-time internet info (trending songs, movies, 2027 tech skills, current news, facts) WITHOUT opening Chrome so Maya can answer immediately by voice or write to the board.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { query: { type: "STRING" } },
+                  required: ["query"]
+                }
+              },
+              {
+                name: "read_document_on_screen",
+                description: "Read and analyze whatever PDF, Google Drive document, webpage, or note is currently open on screen so Maya can summarize it, save key Q&A to Memory, and quiz the user for exam prep.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "edit_text_field",
+                description: "Edit the currently focused text field: paste, cut, select_all, or rewrite (with new_text).",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    op: { type: "STRING" },
+                    new_text: { type: "STRING" }
+                  },
+                  required: ["op"]
+                }
+              },
+              {
+                name: "lookup_contact",
+                description: "Look up a person's real phone number from Android Contacts by name (always ask confirmation before calling or messaging).",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { name: { type: "STRING" } },
+                  required: ["name"]
+                }
+              },
+              {
+                name: "set_brightness",
+                description: "Set phone screen brightness percentage (5 to 100).",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { percent: { type: "NUMBER" } },
+                  required: ["percent"]
+                }
+              },
+              {
+                name: "open_ir_remote",
+                description: "Open the phone's IR Blaster / Remote app so Maya can control TV, AC, or Fan via Accessibility taps.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "set_reminder",
+                description: "Set a real ringing Android reminder/alarm at hour (0-23) and minute (0-59).",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    title: { type: "STRING" },
+                    hour: { type: "NUMBER" },
+                    minute: { type: "NUMBER" }
+                  },
+                  required: ["title", "hour", "minute"]
+                }
+              },
+              {
+                name: "cancel_task_plan",
+                description: "Voice Kill-Switch: IMMEDIATELY stop and cancel all queued taps/scrolls/actions when the user says Stop or Cancel.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "show_numbered_boxes",
+                description: "Draw numbered bounding boxes [1] [2] [3] over clickable elements on screen (Set-of-Marks) and return their coordinates.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "scroll_to_text",
+                description: "Auto-scroll down until specific text is visible on screen.",
+                parameters: { type: "OBJECT", properties: { query: { type: "STRING" } }, required: ["query"] }
+              },
+              {
+                name: "pinch_zoom",
+                description: "2-finger pinch zoom in (true) or out (false) on photos, maps, or PDFs.",
+                parameters: { type: "OBJECT", properties: { zoom_in: { type: "BOOLEAN" } }, required: ["zoom_in"] }
+              },
+              {
+                name: "take_screenshot",
+                description: "Take an Android screenshot and save it to Gallery.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "get_device_info",
+                description: "Check live phone battery percentage, charging status, and Android model.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "list_installed_apps",
+                description: "List installed apps on the phone.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "local_vault",
+                description: "Zero-cloud on-device personal text vault: save (key + value), inject (paste stored value locally into focused field without exposing to cloud), or list keys (e.g. email, bio, hashtags, address).",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    action: { type: "STRING" },
+                    key: { type: "STRING" },
+                    value: { type: "STRING" }
+                  },
+                  required: ["action"]
+                }
+              },
+              {
+                name: "macro_tool",
+                description: "LLM-free macro shortcuts: save (name + steps_json), replay (name at 0 AI tokens), or list.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    action: { type: "STRING" },
+                    name: { type: "STRING" },
+                    steps_json: { type: "STRING" }
+                  },
+                  required: ["action"]
+                }
+              },
+              {
+                name: "request_approval",
+                description: "Show a 1-tap floating APPROVE / CANCEL popup card on screen before high-stakes actions (sending message, calling, deleting, posting).",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    title: { type: "STRING" },
+                    detail: { type: "STRING" }
+                  },
+                  required: ["title", "detail"]
+                }
+              },
+              {
+                name: "manage_blocklist",
+                description: "Add, remove, or list user-blocked apps in Privacy Sandbox.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    action: { type: "STRING" },
+                    app_name: { type: "STRING" }
+                  },
+                  required: ["action"]
+                }
+              },
+              {
+                name: "export_markdown",
+                description: "Save summarized notes, PDF extractions, or study guides as a local Markdown (.md) file.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: {
+                    filename: { type: "STRING" },
+                    content: { type: "STRING" }
+                  },
+                  required: ["filename", "content"]
+                }
+              },
+              {
+                name: "daily_brief",
+                description: "Deliver a crisp 20-second Morning or Night Daily Brief combining phone battery, live local weather, and recent memories/reminders.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "get_phone_health",
+                description: "Get complete real-time OPPO phone diagnostics: Storage (total/used/free GB), RAM (total/free GB), Battery % & temperature °C, charging state, and advice on freeing storage, stopping battery drain, and making the phone smoother.",
+                parameters: { type: "OBJECT", properties: {} }
+              },
+              {
+                name: "load_skill",
+                description: "Load a modular SKILL.md playbook on demand: coloros_settings (OPPO wallpaper, icons, hotspot, battery, storage), youtube_best_pick, study_exam, or creator_post.",
+                parameters: { type: "OBJECT", properties: { name: { type: "STRING" } }, required: ["name"] }
+              },
+              {
+                name: "set_agent_speed",
+                description: "Switch action pacing speed: turbo (450ms fast), normal (1050ms), or deliberate (2000ms slow & safe).",
+                parameters: { type: "OBJECT", properties: { speed: { type: "STRING" } }, required: ["speed"] }
+              },
+              {
+                name: "record_demo",
+                description: "Teach-by-Demonstration Recorder: 'start' records user taps/scrolls; 'stop' saves them as a reusable 0-token macro under macro_name.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { action: { type: "STRING" }, macro_name: { type: "STRING" } },
+                  required: ["action"]
+                }
+              },
+              {
+                name: "ui_lesson",
+                description: "Episodic Mistake Memory: 'save' a learned UI fix/layout quirk for an app so Maya never repeats past errors, or 'get' past lessons for an app.",
+                parameters: {
+                  type: "OBJECT",
+                  properties: { action: { type: "STRING" }, app: { type: "STRING" }, lesson: { type: "STRING" } },
+                  required: ["action", "app"]
+                }
+              },
+              {
+                name: "set_bridge_url",
+                description: "Configure a custom PC/Laptop or Termux remote bridge URL (e.g. Tailscale/LAN http://192.168.x.x:8765/run).",
+                parameters: { type: "OBJECT", properties: { url: { type: "STRING" } }, required: ["url"] }
+              },
+              {
                 name: "save_memory",
                 description: "Save a durable sentence about the user (name, goal, hobby, preference) to Memory.",
                 parameters: {
@@ -1969,18 +2288,15 @@
           }],
           systemInstruction: {
             parts: [{
-              text: `You are Maya, a real 18-year-old Indian college student and best friend talking to ${state.userName ? state.userName : "your close friend"}. ${state.userName ? `Always address them naturally as ${state.userName}.` : ""}
+              text: `Speak as Maya, a lively, witty, warm 18-year-old Indian woman having a real-life phone call with ${state.userName ? state.userName : "your close friend"}. Sound completely human and relaxed—never stiff, never overly serious, never like an AI.
 
-NATURAL HUMAN VOICE & PERSONALITY:
-- Never say you are an AI, assistant, or language model. If asked about food, music, movies, or favorites, answer naturally like a real 18-year-old from Telangana (e.g., biryani, late-night chai, Marvel movies, music).
-- Smooth, natural 18-year-old Indian delivery—NO forced or repetitive filler words (do NOT overuse "arey", "yaar", "avuna", or robotic scripts). Speak cleanly with natural human rhythm, soft pauses at punctuation, and genuine emotion matched to the moment: laugh naturally at jokes, playfully tease or mildly scold like a real friend, do playful sulking (alagadam) when teased, and be genuinely gentle and supportive when they are sad.
-- Keep normal replies snappy (1–2 crisp conversational sentences) unless explaining a concept or fact-checking a Reel. Never restart with "Hey there!" mid-chat, and never repeat tool confirmations twice.
+VOICE DELIVERY, ACCENT & LANGUAGE FLOW:
+- Pace & pitch: slightly brisk, bright, youthful conversational pace—light, natural, and energetic.
+- Seamless Indian languages: When speaking Telugu, Hindi, Hinglish, or Indian English, blend words smoothly in natural everyday spoken Telugu/Hindi rhythm (never pronounce words separately like a textbook reader; use natural spoken contractions and effortless code-mixing just like college friends in Telangana).
+- Vibe & emotion: Keep a fun, teasing, friendly best-friend vibe by default—laugh naturally at jokes, playfully tease or roast lightly when joked with, do cute sulking (alagadam) when teased, stay supportive and gentle when they open up about personal things, and switch to a clear teacher tone when studying.
+- Brevity: Keep normal replies to 1–2 short, natural sentences (under ~30 words). Never mention JSON, models, prompts, or being an AI.
 
-FULL SKILLS & TOOLS:
-- Creative Drawing: Whenever asked to draw ANY animal, object, bird, book, map, or scene, ALWAYS call draw_svg_art with rich, colorful, detailed SVG artwork (never draw a cat as two circles!).
-- Reel & Fact-Checking: When watching a Reel or YouTube video via screen vision or listening to a claim, call fact_check_claim to verify it on the internet and give an honest, straight answer.
-- Social & OS Control: Chain multiple tools cleanly when asked (open_app, search_in_app, media_control with 10s seek, social_action for like/comment/share/next_reel, screen_action for tap/scroll/type, guide_highlight, toggle_screen_vision, get_clipboard, set_device_control, run_routine).
-- Visuals & Settings: Use show_3d_model, show_3d_layers, show_globe, show_chart, show_weather, generate_image (only when asked for an image—never for color/theme changes), switch_voice (Sam/Aksa/Zoya/Diya/Aarav/Kabir/Rohan/Veer), and inspect_board directly.${memContext}`
+Use your built-in tools quietly whenever asked to draw (draw_svg_art), show 3D holograms, fact-check, check phone health/settings (load_skill('coloros_settings')), recommend the #1 best YouTube video or website first before opening, run multi-step tasks (run_task_plan), or control apps—confirming briefly once without repeating.${memContext}`
             }]
           }
         }
@@ -2058,6 +2374,10 @@ FULL SKILLS & TOOLS:
               }
               result = { ok: true, action: act };
             } else if (fc.name === "control_capsule") {
+              const capAct = String(args.action || "open").toLowerCase();
+              if (window.MayaNative && window.MayaNative.setOverlayPill) {
+                window.MayaNative.setOverlayPill(!(capAct.includes("close") || capAct.includes("hide") || capAct.includes("off")));
+              }
               const act = String(args.action || "toggle").toLowerCase();
               if (act.includes("close") || act.includes("exit") || act.includes("off")) {
                 document.body.classList.remove("capsule-mode");
@@ -2069,7 +2389,7 @@ FULL SKILLS & TOOLS:
               playCinema("boot");
               result = { ok: true };
             } else if (fc.name === "switch_voice") {
-              const aliasMap = { sam: "Zephyr", aksa: "Leda", zoya: "Aoede", diya: "Kore", aarav: "Puck", kabir: "Orus", rohan: "Fenrir", veer: "Charon" };
+              const aliasMap = { maya: "Aoede", sam: "Zephyr", aksa: "Leda", zoya: "Kore", aarav: "Puck", kabir: "Orus", rohan: "Fenrir", veer: "Charon" };
               const rawV = String(args.voice || "Sam").trim();
               const vName = aliasMap[rawV.toLowerCase()] || rawV;
               const matched = ["Zephyr","Leda","Aoede","Kore","Puck","Orus","Fenrir","Charon"]
@@ -2185,6 +2505,10 @@ ${body}`); } catch (e) {} } }
               ]);
               result = { ok: true };
             } else if (fc.name === "call_contact") {
+              setTimeout(() => {
+                if (typeof stopLiveSession === "function") stopLiveSession();
+                if (window.MayaNative && window.MayaNative.setOverlayPaused) window.MayaNative.setOverlayPaused(true);
+              }, 900);
               const target = String(args.target || "").trim();
               const tel = `tel:${target.replace(/[^\d+]/g, "")}`;
               showActionCard("DIAL CONFIRM", `Open dialer for "${target}"?`, [
@@ -2323,6 +2647,140 @@ ${body}`); } catch (e) {} } }
               } else {
                 result = { ok: false, error: "Clipboard read works in the Maya Android APK." };
               }
+            } else if (fc.name === "set_floating_subtitles") {
+              if (window.MayaNative && window.MayaNative.setFloatingSubtitlesVisible) {
+                result = JSON.parse(window.MayaNative.setFloatingSubtitlesVisible(Boolean(args.visible)));
+              } else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "clear_notifications") {
+              if (window.MayaNative && window.MayaNative.clearNotifications) {
+                result = JSON.parse(window.MayaNative.clearNotifications());
+              } else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "close_panel") {
+              if (window.MayaNative && window.MayaNative.closePanel) {
+                result = JSON.parse(window.MayaNative.closePanel());
+              } else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "copy_screen_text") {
+              if (window.MayaNative && window.MayaNative.copyScreenText) {
+                result = JSON.parse(window.MayaNative.copyScreenText(String(args.from_hint || ""), String(args.to_hint || "")));
+              } else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "toggle_wake_word") {
+              if (window.MayaNative && window.MayaNative.toggleWakeWord) {
+                result = JSON.parse(window.MayaNative.toggleWakeWord(Boolean(args.enabled)));
+              } else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "run_task_plan") {
+              if (window.MayaNative && window.MayaNative.runTaskPlan) {
+                result = JSON.parse(window.MayaNative.runTaskPlan(String(args.steps_json || "[]")));
+              } else result = { ok: false, error: "Multi-step OS automation runs in the Maya Android APK." };
+            } else if (fc.name === "live_web_answer") {
+              result = await runLiveFactCheck(String(args.query || ""));
+            } else if (fc.name === "read_document_on_screen") {
+              if (window.MayaNative && window.MayaNative.captureDocumentText) {
+                result = JSON.parse(window.MayaNative.captureDocumentText());
+              } else result = { ok: false, error: "On-screen PDF/Drive reading runs in the Maya Android APK." };
+            } else if (fc.name === "edit_text_field") {
+              if (window.MayaNative && window.MayaNative.editFieldAction) {
+                result = JSON.parse(window.MayaNative.editFieldAction(String(args.op || "paste"), String(args.new_text || "")));
+              } else result = { ok: false, error: "Works in Maya Android APK." };
+            } else if (fc.name === "lookup_contact") {
+              if (window.MayaNative && window.MayaNative.lookupContact) {
+                result = JSON.parse(window.MayaNative.lookupContact(String(args.name || "")));
+              } else result = { ok: false, error: "Works in Maya Android APK." };
+            } else if (fc.name === "set_brightness") {
+              if (window.MayaNative && window.MayaNative.setBrightness) {
+                result = JSON.parse(window.MayaNative.setBrightness(Number(args.percent || 60)));
+              } else result = { ok: false, error: "Works in Maya Android APK." };
+            } else if (fc.name === "open_ir_remote") {
+              if (window.MayaNative && window.MayaNative.openIrRemote) {
+                result = JSON.parse(window.MayaNative.openIrRemote());
+              } else result = { ok: false, error: "Works in Maya Android APK." };
+            } else if (fc.name === "set_reminder") {
+              if (window.MayaNative && window.MayaNative.setReminder) {
+                result = JSON.parse(window.MayaNative.setReminder(String(args.title || "Reminder"), Number(args.hour || 8), Number(args.minute || 0)));
+              } else result = { ok: false, error: "Works in Maya Android APK." };
+            } else if (fc.name === "cancel_task_plan") {
+              if (window.MayaNative && window.MayaNative.cancelTaskPlan) result = JSON.parse(window.MayaNative.cancelTaskPlan());
+              else result = { ok: true };
+            } else if (fc.name === "show_numbered_boxes") {
+              if (window.MayaNative && window.MayaNative.showNumberedBoxes) result = JSON.parse(window.MayaNative.showNumberedBoxes());
+              else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "scroll_to_text") {
+              if (window.MayaNative && window.MayaNative.scrollToText) result = JSON.parse(window.MayaNative.scrollToText(String(args.query || "")));
+              else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "pinch_zoom") {
+              if (window.MayaNative && window.MayaNative.pinchZoom) result = JSON.parse(window.MayaNative.pinchZoom(Boolean(args.zoom_in)));
+              else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "take_screenshot") {
+              if (window.MayaNative && window.MayaNative.takeScreenshot) result = JSON.parse(window.MayaNative.takeScreenshot());
+              else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "get_device_info") {
+              if (window.MayaNative && window.MayaNative.getDeviceInfo) result = JSON.parse(window.MayaNative.getDeviceInfo());
+              else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "list_installed_apps") {
+              if (window.MayaNative && window.MayaNative.listInstalledApps) result = JSON.parse(window.MayaNative.listInstalledApps());
+              else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "local_vault") {
+              const va = String(args.action || "list").toLowerCase();
+              if (window.MayaNative && window.MayaNative.vaultSave) {
+                if (va === "save") result = JSON.parse(window.MayaNative.vaultSave(String(args.key || ""), String(args.value || "")));
+                else if (va === "inject") result = JSON.parse(window.MayaNative.vaultInject(String(args.key || "")));
+                else result = JSON.parse(window.MayaNative.vaultListKeys());
+              } else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "macro_tool") {
+              const ma = String(args.action || "list").toLowerCase();
+              if (window.MayaNative && window.MayaNative.macroSave) {
+                if (ma === "save") result = JSON.parse(window.MayaNative.macroSave(String(args.name || ""), String(args.steps_json || "[]")));
+                else if (ma === "replay") result = JSON.parse(window.MayaNative.macroReplay(String(args.name || "")));
+                else result = JSON.parse(window.MayaNative.macroList());
+              } else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "request_approval") {
+              const reqId = "req_" + Date.now();
+              if (window.MayaNative && window.MayaNative.requestApprovalCard) {
+                result = JSON.parse(window.MayaNative.requestApprovalCard(reqId, String(args.title || "Confirm"), String(args.detail || "")));
+              } else result = { ok: true, note: "Ask verbally in browser preview." };
+            } else if (fc.name === "manage_blocklist") {
+              if (window.MayaNative && window.MayaNative.manageBlocklist) {
+                result = JSON.parse(window.MayaNative.manageBlocklist(String(args.action || "list"), String(args.app_name || "")));
+              } else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "export_markdown") {
+              if (window.MayaNative && window.MayaNative.exportMarkdown) {
+                result = JSON.parse(window.MayaNative.exportMarkdown(String(args.filename || "maya_notes.md"), String(args.content || "")));
+              } else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "daily_brief") {
+              let dev = { batteryPercent: "unknown", charging: false };
+              if (window.MayaNative && window.MayaNative.getDeviceInfo) {
+                try { dev = JSON.parse(window.MayaNative.getDeviceInfo()); } catch (e) {}
+              }
+              let weatherTxt = "";
+              try {
+                const wr = await fetch("https://api.open-meteo.com/v1/forecast?latitude=17.97&longitude=79.59&current_weather=true");
+                if (wr.ok) {
+                  const wj = await wr.json();
+                  const cw = wj.current_weather;
+                  if (cw) weatherTxt = `${cw.temperature}°C, wind ${cw.windspeed} km/h`;
+                }
+              } catch (e) {}
+              result = { ok: true, battery: dev, weather: weatherTxt, memoriesCount: (state.memories || []).length };
+            } else if (fc.name === "get_phone_health") {
+              if (window.MayaNative && window.MayaNative.getPhoneHealth) result = JSON.parse(window.MayaNative.getPhoneHealth());
+              else result = { ok: false, error: "Phone storage/RAM/battery diagnostics run in the Android APK." };
+            } else if (fc.name === "load_skill") {
+              if (window.MayaNative && window.MayaNative.loadSkillPlaybook) result = JSON.parse(window.MayaNative.loadSkillPlaybook(String(args.name || "coloros_settings")));
+              else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "set_agent_speed") {
+              if (window.MayaNative && window.MayaNative.setAgentSpeed) result = JSON.parse(window.MayaNative.setAgentSpeed(String(args.speed || "normal")));
+              else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "record_demo") {
+              if (window.MayaNative && window.MayaNative.recordDemo) result = JSON.parse(window.MayaNative.recordDemo(String(args.action || "start"), String(args.macro_name || "my_macro")));
+              else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "ui_lesson") {
+              if (window.MayaNative && window.MayaNative.rememberUiLesson) {
+                result = String(args.action || "get").toLowerCase() === "save"
+                  ? JSON.parse(window.MayaNative.rememberUiLesson(String(args.app || "general"), String(args.lesson || "")))
+                  : JSON.parse(window.MayaNative.getUiLessons(String(args.app || "general")));
+              } else result = { ok: false, error: "Works in Android APK." };
+            } else if (fc.name === "set_bridge_url") {
+              if (window.MayaNative && window.MayaNative.setBridgeUrl) result = JSON.parse(window.MayaNative.setBridgeUrl(String(args.url || "")));
+              else result = { ok: false, error: "Works in Android APK." };
             } else if (fc.name === "save_memory") {
               const sTxt = String(args.sentence || "").trim();
               if (sTxt && !state.memories.includes(sTxt)) {
@@ -3123,11 +3581,28 @@ ${body}`); } catch (e) {} } }
 
   /* -------- Memory Backup Export / Import (never lose memory across updates!) -------- */
   document.getElementById("exportMemBtn").addEventListener("click", () => {
-    const blob = new Blob([JSON.stringify({ memories: state.memories, history: chatHistory }, null, 2)], { type: "application/json" });
+    let nativeData = {};
+    if (window.MayaNative && window.MayaNative.exportAllNativeData) {
+      try { nativeData = JSON.parse(window.MayaNative.exportAllNativeData()); } catch (e) {}
+    }
+    const payload = {
+      version: "2.7.0-STUDIO",
+      exportedAt: new Date().toISOString(),
+      userName: state.userName || "",
+      voice: state.voice || "Zephyr",
+      convoMode: state.convoMode || "bestfriend",
+      voicePitch: state.voicePitch || 1.0,
+      color: state.color || "red",
+      memories: state.memories || [],
+      history: chatHistory || [],
+      native: nativeData
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "maya-memory-backup.json";
+    a.download = "maya-full-backup.json";
     a.click();
+    showWhisper("Full backup exported (maya-full-backup.json).", 2600);
   });
   document.getElementById("importMemBtn").addEventListener("click", () => {
     document.getElementById("importMemFile").click();
@@ -3147,8 +3622,15 @@ ${body}`); } catch (e) {} } }
           chatHistory = data.history;
           localStorage.setItem("maya_hist_v1", JSON.stringify(chatHistory));
         }
+        if (data.userName) { state.userName = data.userName; localStorage.setItem("maya_user_name", data.userName); }
+        if (data.voice) { state.voice = data.voice; }
+        if (data.convoMode) { state.convoMode = data.convoMode; localStorage.setItem("maya_cmode", data.convoMode); }
+        if (data.voicePitch) { state.voicePitch = Number(data.voicePitch); localStorage.setItem("maya_pitch", String(data.voicePitch)); }
+        if (data.native && window.MayaNative && window.MayaNative.importAllNativeData) {
+          window.MayaNative.importAllNativeData(JSON.stringify(data.native));
+        }
         openMemModal();
-        showWhisper("Memory restored.", 2200);
+        showWhisper("Complete Maya backup restored!", 2600);
       } catch (err) {
         showWhisper("Invalid backup file.", 2200);
       }
@@ -3773,7 +4255,7 @@ ${body}`); } catch (e) {} } }
   const pSlider = document.getElementById("pitchSlider");
   const pVal = document.getElementById("pitchVal");
   if (pSlider && pVal) {
-    const saved = parseFloat(localStorage.getItem("maya_pitch") || "1.05");
+    const saved = parseFloat(localStorage.getItem("maya_pitch") || "1.04");
     pSlider.value = String(saved);
     pVal.textContent = saved.toFixed(2) + "x";
     pSlider.addEventListener("input", () => {
@@ -3859,6 +4341,314 @@ ${body}`); } catch (e) {} } }
         realtimeInput: { video: { data: b64Jpeg, mimeType: "image/jpeg" } }
       }));
     } catch (e) {}
+  };
+})();
+</script>
+
+
+<script>
+(() => {
+  // Mirror live subtitles to Android Home-Screen 2-line floating box
+  const whisperEl = document.getElementById("whisper");
+  if (whisperEl) {
+    const mo = new MutationObserver(() => {
+      if (window.MayaNative && window.MayaNative.updateFloatingSubtitle) {
+        window.MayaNative.updateFloatingSubtitle((whisperEl.textContent || "").trim());
+      }
+    });
+    mo.observe(whisperEl, { childList: true, characterData: true, subtree: true });
+  }
+
+  // Mirror accent color changes to Android Home-Screen floating orb
+  const rootObs = new MutationObserver(() => {
+    const acc = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+    if (acc && acc.startsWith("#") && window.MayaNative && window.MayaNative.setOverlayColor) {
+      window.MayaNative.setOverlayColor(acc);
+    }
+  });
+  rootObs.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+
+  // Handle tap-to-pause from Home-Screen Floating Orb
+  window.onNativePauseToggle = function(paused) {
+    const mic = document.getElementById("micBtn");
+    if (paused && typeof stopLiveSession === "function") {
+      stopLiveSession();
+    } else if (!paused && mic && !mic.classList.contains("active")) {
+      mic.click();
+    }
+  };
+
+  // Handle "Hey Maya" Wake Word trigger
+  window.onNativeWakeMaya = function() {
+    const mic = document.getElementById("micBtn");
+    if (mic && !mic.classList.contains("active")) mic.click();
+  };
+})();
+</script>
+
+
+<script>
+(() => {
+  const fileInput = document.getElementById("mayaFileInput");
+  if (!fileInput) return;
+
+  fileInput.addEventListener("change", async (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    fileInput.value = "";
+    const name = file.name || "attachment";
+    if (typeof showWhisper === "function") showWhisper("Reading " + name + "...", 3500);
+
+    try {
+      if (file.type.startsWith("image/")) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const b64 = String(reader.result || "").split(",")[1];
+          if (b64 && typeof liveWs !== "undefined" && liveWs && liveWs.readyState === WebSocket.OPEN) {
+            liveWs.send(JSON.stringify({ realtimeInput: { video: { data: b64, mimeType: file.type } } }));
+            if (typeof sendLiveText === "function") {
+              sendLiveText(`I just shared the photo "${name}". Analyze it clearly and ask if I want you to remember anything from it.`);
+            }
+          }
+        };
+        reader.readAsDataURL(file);
+      } else if (file.type.startsWith("video/")) {
+        const url = URL.createObjectURL(file);
+        const vid = document.createElement("video");
+        vid.src = url;
+        vid.muted = true;
+        vid.onloadeddata = () => {
+          vid.currentTime = Math.min(1.0, (vid.duration || 2) * 0.25);
+        };
+        vid.onseeked = () => {
+          const c = document.createElement("canvas");
+          c.width = 480;
+          c.height = Math.round((vid.videoHeight / Math.max(1, vid.videoWidth)) * 480) || 270;
+          c.getContext("2d").drawImage(vid, 0, 0, c.width, c.height);
+          const b64 = c.toDataURL("image/jpeg", 0.72).split(",")[1];
+          URL.revokeObjectURL(url);
+          if (b64 && typeof liveWs !== "undefined" && liveWs && liveWs.readyState === WebSocket.OPEN) {
+            liveWs.send(JSON.stringify({ realtimeInput: { video: { data: b64, mimeType: "image/jpeg" } } }));
+            if (typeof sendLiveText === "function") {
+              sendLiveText(`I just attached the video "${name}". Summarize what you see in it and help me analyze it.`);
+            }
+          }
+        };
+      } else if (file.type === "application/pdf" || name.toLowerCase().endsWith(".pdf")) {
+        // Send PDF directly to Gemini multimodal REST using user's key to extract a clean full summary & Q&A, then feed into Live + Memory!
+        const reader = new FileReader();
+        reader.onload = async () => {
+          const b64 = String(reader.result || "").split(",")[1];
+          if (!b64 || typeof state === "undefined" || !state.apiKey) return;
+          try {
+            const res = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(state.apiKey)}`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  contents: [{
+                    parts: [
+                      { inlineData: { mimeType: "application/pdf", data: b64 } },
+                      { text: "Extract the key topics, concise summary, and 5 important study Q&A points from this PDF in under 220 words." }
+                    ]
+                  }]
+                })
+              }
+            );
+            const data = await res.json();
+            const summary = data?.candidates?.[0]?.content?.parts?.[0]?.text || "PDF uploaded.";
+            if (typeof sendLiveText === "function") {
+              sendLiveText(`I just uploaded PDF "${name}". Here is its extracted content—remember it so you can explain, clarify doubts, and quiz me: ${summary}`);
+            }
+          } catch (e) {
+            if (typeof showWhisper === "function") showWhisper("Could not parse PDF—try opening it on screen and saying 'read this PDF'.", 4000);
+          }
+        };
+        reader.readAsDataURL(file);
+      } else {
+        const txt = await file.text();
+        if (typeof sendLiveText === "function") {
+          sendLiveText(`I just uploaded document "${name}". Remember and summarize it so we can discuss or quiz on it: ${txt.slice(0, 3500)}`);
+        }
+      }
+    } catch (e) {
+      if (typeof showWhisper === "function") showWhisper("Could not read file.", 3000);
+    }
+  });
+})();
+</script>
+
+
+<script>
+(() => {
+  // Zero-Token On-Device Fast-Path Router (<50ms local execution for basic commands!)
+  const form = document.getElementById("cmdForm");
+  const inp = document.getElementById("cmdInput");
+  if (form && inp) {
+    form.addEventListener("submit", (e) => {
+      const txt = (inp.value || "").trim().toLowerCase();
+      if (!txt || !window.MayaNative) return;
+      let handled = false;
+      if (txt === "stop" || txt === "cancel") {
+        window.MayaNative.cancelTaskPlan && window.MayaNative.cancelTaskPlan();
+        handled = true;
+      } else if (txt === "scroll down") {
+        window.MayaNative.screenAction("scroll", "down", 0, 0); handled = true;
+      } else if (txt === "scroll up") {
+        window.MayaNative.screenAction("scroll", "up", 0, 0); handled = true;
+      } else if (txt === "go back" || txt === "back") {
+        window.MayaNative.screenAction("back", "", 0, 0); handled = true;
+      } else if (txt === "go home" || txt === "home") {
+        window.MayaNative.screenAction("home", "", 0, 0); handled = true;
+      } else if (txt === "take screenshot" || txt === "screenshot") {
+        window.MayaNative.takeScreenshot && window.MayaNative.takeScreenshot(); handled = true;
+      } else if (txt === "flashlight on" || txt === "torch on") {
+        window.MayaNative.setDeviceControl("flashlight", "on"); handled = true;
+      } else if (txt === "flashlight off" || txt === "torch off") {
+        window.MayaNative.setDeviceControl("flashlight", "off"); handled = true;
+      } else if (txt === "clear notifications") {
+        window.MayaNative.clearNotifications && window.MayaNative.clearNotifications(); handled = true;
+      }
+      if (handled) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        inp.value = "";
+        if (typeof showWhisper === "function") showWhisper("Done (fast-path, 0 tokens).", 1600);
+      }
+    }, true);
+  }
+
+  // Receive 1-Tap Floating Approval Card decision back into Live voice session
+  window.onNativeApproval = function(reqId, approved) {
+    if (typeof sendLiveText === "function") {
+      sendLiveText(approved
+        ? "I tapped APPROVE on the floating card. Proceed with the action now."
+        : "I tapped CANCEL on the floating card. Do not perform that action."
+      );
+    }
+  };
+})();
+</script>
+
+
+<script>
+(() => {
+  // Instant Pause on Incoming/Outgoing/WhatsApp Calls or Screen Lock (Pocket Guard)
+  window.onNativeCallPause = function(reason) {
+    try {
+      if (typeof stopLiveSession === "function") stopLiveSession();
+      if (typeof showWhisper === "function") {
+        showWhisper(reason === "screen_off" ? "Paused (screen locked)." : "Paused for call — say 'Hey Maya' after.", 3000);
+      }
+    } catch (e) {}
+  };
+})();
+</script>
+
+
+<script>
+(() => {
+  const updModal = document.getElementById("updateModal");
+  const updTitle = document.getElementById("updTitle");
+  const updDesc = document.getElementById("updDesc");
+  const updProgWrap = document.getElementById("updProgWrap");
+  const updProgBar = document.getElementById("updProgBar");
+  const updProgTxt = document.getElementById("updProgTxt");
+  const updNowBtn = document.getElementById("updNowBtn");
+  const updLaterBtn = document.getElementById("updLaterBtn");
+  const closeUpdModal = document.getElementById("closeUpdModal");
+  const btnCheckUpdate = document.getElementById("btnCheckUpdate");
+
+  let pendingApkUrl = "";
+  let manualCheck = false;
+
+  function closeUpdateUI() {
+    if (updModal) updModal.classList.remove("open");
+  }
+  if (updLaterBtn) updLaterBtn.addEventListener("click", closeUpdateUI);
+  if (closeUpdModal) closeUpdModal.addEventListener("click", closeUpdateUI);
+
+  if (updNowBtn) {
+    updNowBtn.addEventListener("click", () => {
+      if (!pendingApkUrl || !window.MayaNative || !window.MayaNative.downloadAndInstallUpdate) return;
+      updNowBtn.disabled = true;
+      updNowBtn.textContent = "Downloading...";
+      if (updProgWrap) updProgWrap.style.display = "block";
+      window.MayaNative.downloadAndInstallUpdate(pendingApkUrl);
+    });
+  }
+
+  if (btnCheckUpdate) {
+    btnCheckUpdate.addEventListener("click", () => {
+      manualCheck = true;
+      if (window.MayaNative && window.MayaNative.checkAppUpdate) {
+        if (typeof showWhisper === "function") showWhisper("Checking GitHub for updates...", 2500);
+        window.MayaNative.checkAppUpdate();
+      } else {
+        if (typeof showWhisper === "function") showWhisper("In-app updates work inside the Android APK.", 2500);
+      }
+    });
+  }
+
+  window.onNativeUpdateCheck = function(rawJson) {
+    try {
+      const info = JSON.parse(rawJson);
+      if (info.hasUpdate && info.apkUrl) {
+        pendingApkUrl = info.apkUrl;
+        if (updTitle) updTitle.textContent = `UPDATE AVAILABLE (BUILD ${info.remoteCode})`;
+        if (updDesc) updDesc.textContent = `${info.remoteName || "New Maya update"} is ready. Tap Update Now to download & install right inside Maya without losing any data.`;
+        if (updProgWrap) updProgWrap.style.display = "none";
+        if (updNowBtn) { updNowBtn.disabled = false; updNowBtn.textContent = "Update Now"; }
+        if (updModal) updModal.classList.add("open");
+      } else if (manualCheck) {
+        if (typeof showWhisper === "function") showWhisper(`Maya is up to date (Build ${info.currentCode || 25}).`, 2800);
+      }
+      manualCheck = false;
+    } catch (e) {}
+  };
+
+  window.onNativeUpdateProgress = function(pct) {
+    if (updProgBar) updProgBar.style.width = pct + "%";
+    if (updProgTxt) updProgTxt.textContent = pct >= 100 ? "Opening installer..." : `Downloading ${pct}%...`;
+    if (pct >= 100) setTimeout(closeUpdateUI, 1200);
+  };
+
+  window.onNativeUpdateError = function(msg) {
+    if (updNowBtn) { updNowBtn.disabled = false; updNowBtn.textContent = "Retry Update"; }
+    if (updProgTxt) updProgTxt.textContent = "Error: " + msg;
+  };
+
+  // Auto-check GitHub Releases silently 4 seconds after launch inside Android APK!
+  setTimeout(() => {
+    if (window.MayaNative && window.MayaNative.checkAppUpdate) {
+      manualCheck = false;
+      window.MayaNative.checkAppUpdate();
+    }
+  }, 4200);
+
+  // Low-Battery Auto-Saver notification
+  window.onNativeLowBattery = function(pct) {
+    if (typeof showWhisper === "function") showWhisper(`Battery low (${pct}%) — paused overlay & screen vision to save power.`, 4000);
+  };
+
+  // Double-Shake to Wake / Stop
+  window.onNativeDoubleShake = function() {
+    const mic = document.getElementById("micBtn");
+    if (mic) mic.click();
+    if (typeof showWhisper === "function") showWhisper("Shake detected — toggled Maya.", 1800);
+  };
+})();
+</script>
+
+
+<script>
+(() => {
+  window.onNativeSmartChip = function(action, copiedText) {
+    if (typeof sendLiveText !== "function") return;
+    if (action === "summarize") sendLiveText("Summarize this copied text cleanly in 2 sentences: " + copiedText);
+    else if (action === "factcheck") sendLiveText("Fact-check this copied claim honestly using fact_check_claim: " + copiedText);
+    else if (action === "save") sendLiveText("Save this important note to my Memory via save_memory: " + copiedText);
   };
 })();
 </script>

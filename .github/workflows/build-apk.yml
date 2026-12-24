@@ -1,9 +1,12 @@
-name: Build Maya Optical v2.0 FINAL APK
+name: Build Maya Optical v2.5 PRO APK
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -23,7 +26,7 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Build Signed Release APK
+      - name: Build Permanently Signed Release APK
         env:
           MAYA_KEYSTORE_BASE64: ${{ secrets.MAYA_KEYSTORE_BASE64 }}
           MAYA_KEYSTORE_PASS: ${{ secrets.MAYA_KEYSTORE_PASS }}
@@ -31,8 +34,26 @@ jobs:
           MAYA_KEY_PASS: ${{ secrets.MAYA_KEY_PASS }}
         run: gradle assembleRelease --no-daemon
 
-      - name: Upload Maya Optical v2.0 FINAL APK
+      - name: Extract Version Code for In-App Updater
+        id: ver
+        run: |
+          VC=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n1)
+          VN=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1)
+          echo "code=${VC:-25}" >> $GITHUB_OUTPUT
+          echo "name=${VN:-2.5.0-PRO}" >> $GITHUB_OUTPUT
+
+      - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Maya-Optical-v2.0-FINAL-apk
+          name: Maya-Optical-v${{ steps.ver.outputs.name }}-apk
           path: app/build/outputs/apk/release/*.apk
+
+      - name: Publish GitHub Release for In-App Auto-Updater
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.code }}
+          name: Maya v${{ steps.ver.outputs.name }} (Build ${{ steps.ver.outputs.code }})
+          body: "Automated signed Maya build ${{ steps.ver.outputs.code }} — ready for 1-tap in-app update."
+          files: app/build/outputs/apk/release/app-release.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -6,9 +6,18 @@ import android.content.Intent
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.app.ActivityManager
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.StatFs
+import android.os.Build
+import android.os.Environment
 import android.os.SystemClock
+import java.io.File
 import android.provider.AlarmClock
+import android.provider.ContactsContract
 import android.provider.Settings
+import org.json.JSONArray
 import android.view.KeyEvent
 import org.json.JSONObject
 
@@ -27,6 +36,7 @@ class MayaActionExecutor(private val ctx: Context) {
         return if (hit != null) {
             val launch = pm.getLaunchIntentForPackage(hit.activityInfo.packageName)
             if (launch != null) {
+                MayaAccessibilityService.instance?.closeSystemPanel()
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ctx.startActivity(launch)
                 JSONObject().put("ok", true).put("opened", hit.loadLabel(pm).toString())
@@ -76,7 +86,7 @@ class MayaActionExecutor(private val ctx: Context) {
                 a.contains("spotify") -> Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:$enc"))
                 a.contains("map") -> Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$enc"))
                 a.contains("play") -> Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=$enc"))
-                else -> Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, query)
+                else -> Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$enc"))
             }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ctx.startActivity(intent)
             JSONObject().put("ok", true).put("app", app).put("query", query)
@@ -132,12 +142,21 @@ class MayaActionExecutor(private val ctx: Context) {
                     JSONObject().put("ok", true).put("timerSeconds", sec)
                 }
                 "settings" -> {
+                    MayaAccessibilityService.instance?.closeSystemPanel()
                     val act = when (value.lowercase()) {
                         "wifi" -> Settings.ACTION_WIFI_SETTINGS
                         "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
                         "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
                         "overlay" -> Settings.ACTION_MANAGE_OVERLAY_PERMISSION
                         "notifications" -> Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+                        "hotspot", "tethering" -> Settings.ACTION_WIRELESS_SETTINGS
+                        "nfc" -> Settings.ACTION_NFC_SETTINGS
+                        "display", "brightness" -> Settings.ACTION_DISPLAY_SETTINGS
+                        "wallpaper", "icons", "style" -> Intent.ACTION_SET_WALLPAPER
+                        "storage", "cleanup" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+                        "battery" -> Intent.ACTION_POWER_USAGE_SUMMARY
+                        "sound" -> Settings.ACTION_SOUND_SETTINGS
+                        "apps" -> Settings.ACTION_APPLICATION_SETTINGS
                         else -> Settings.ACTION_SETTINGS
                     }
                     ctx.startActivity(Intent(act).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -168,6 +187,162 @@ class MayaActionExecutor(private val ctx: Context) {
                 JSONObject().put("ok", true).put("routine", "night").put("note", "Low volume, torch off.")
             }
             else -> JSONObject().put("ok", true).put("routine", name)
+        }
+    }
+
+    fun lookupContact(nameQuery: String): JSONObject {
+        val q = nameQuery.trim()
+        if (q.isEmpty()) return JSONObject().put("ok", false).put("error", "Empty contact name")
+        return try {
+            val arr = JSONArray()
+            val cursor = ctx.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
+                arrayOf("%$q%"),
+                null
+            )
+            cursor?.use { c ->
+                while (c.moveToNext() && arr.length() < 5) {
+                    val name = c.getString(0).orEmpty()
+                    val num = c.getString(1).orEmpty()
+                    arr.put(JSONObject().put("name", name).put("number", num))
+                }
+            }
+            JSONObject().put("ok", arr.length() > 0).put("matches", arr)
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("error", e.message ?: "Grant Contacts permission.")
+        }
+    }
+
+    fun setBrightness(percent: Int): JSONObject {
+        val pct = percent.coerceIn(5, 100)
+        return try {
+            if (Settings.System.canWrite(ctx)) {
+                Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+                Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, (pct * 255) / 100)
+                JSONObject().put("ok", true).put("brightness", pct)
+            } else {
+                val i = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(i)
+                JSONObject().put("ok", false).put("error", "Grant Modify System Settings permission for direct brightness.")
+            }
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("error", e.message ?: "Brightness failed")
+        }
+    }
+
+    fun openIrRemote(): JSONObject {
+        for (pkgHint in listOf("ir remote", "o-remote", "remote", "mi remote", "peel", "ir")) {
+            val res = openApp(pkgHint)
+            if (res.optBoolean("ok")) return res
+        }
+        return JSONObject().put("ok", false).put("error", "No IR Remote app found—install OPPO IR Remote or Mi Remote first.")
+    }
+
+    fun setReminder(title: String, hour: Int, minute: Int): JSONObject {
+        return try {
+            val i = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                putExtra(AlarmClock.EXTRA_HOUR, hour.coerceIn(0, 23))
+                putExtra(AlarmClock.EXTRA_MINUTES, minute.coerceIn(0, 59))
+                putExtra(AlarmClock.EXTRA_MESSAGE, title.ifBlank { "Maya Reminder" })
+                putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(i)
+            JSONObject().put("ok", true).put("reminder", title).put("time", "$hour:$minute")
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("error", e.message ?: "Reminder failed")
+        }
+    }
+
+    fun getDeviceInfo(): JSONObject {
+        return try {
+            val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            val charging = bm.isCharging
+            JSONObject()
+                .put("ok", true)
+                .put("batteryPercent", pct)
+                .put("charging", charging)
+                .put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
+                .put("androidVersion", Build.VERSION.RELEASE)
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("error", e.message ?: "Info unavailable")
+        }
+    }
+
+    fun listInstalledApps(): JSONObject {
+        val pm = ctx.packageManager
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(launcher, 0)
+        val arr = JSONArray()
+        apps.map { it.loadLabel(pm).toString() }.distinct().sorted().take(80).forEach { arr.put(it) }
+        return JSONObject().put("ok", true).put("count", arr.length()).put("apps", arr)
+    }
+
+    fun openAppInfo(appName: String): JSONObject {
+        val q = appName.trim().lowercase()
+        val pm = ctx.packageManager
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val hit = pm.queryIntentActivities(launcher, 0).firstOrNull {
+            it.loadLabel(pm).toString().lowercase().contains(q) || it.activityInfo.packageName.lowercase().contains(q)
+        } ?: return JSONObject().put("ok", false).put("error", "App not found: $appName")
+        val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${hit.activityInfo.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ctx.startActivity(i)
+        return JSONObject().put("ok", true).put("openedInfo", hit.loadLabel(pm).toString())
+    }
+
+    fun exportMarkdown(filename: String, content: String): JSONObject {
+        return try {
+            val safe = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "maya_note.md" }
+            val finalName = if (safe.endsWith(".md")) safe else "$safe.md"
+            val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "MayaNotes").apply { mkdirs() }
+            val f = File(dir, finalName)
+            f.writeText(content)
+            JSONObject().put("ok", true).put("saved", f.absolutePath)
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("error", e.message ?: "Export failed")
+        }
+    }
+
+    fun getPhoneHealth(): JSONObject {
+        return try {
+            val stat = StatFs(Environment.getDataDirectory().path)
+            val totalGb = (stat.totalBytes / (1024.0 * 1024.0 * 1024.0))
+            val freeGb = (stat.availableBytes / (1024.0 * 1024.0 * 1024.0))
+            val usedGb = totalGb - freeGb
+
+            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val mi = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            val ramTotalGb = mi.totalMem / (1024.0 * 1024.0 * 1024.0)
+            val ramAvailGb = mi.availMem / (1024.0 * 1024.0 * 1024.0)
+
+            val batIntent = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val tempC = (batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0
+            val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            val batPct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+
+            JSONObject()
+                .put("ok", true)
+                .put("storageTotalGB", String.format("%.1f", totalGb))
+                .put("storageUsedGB", String.format("%.1f", usedGb))
+                .put("storageFreeGB", String.format("%.1f", freeGb))
+                .put("ramTotalGB", String.format("%.1f", ramTotalGb))
+                .put("ramFreeGB", String.format("%.1f", ramAvailGb))
+                .put("batteryPercent", batPct)
+                .put("charging", bm.isCharging)
+                .put("batteryTempC", tempC)
+                .put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
+                .put("androidVersion", Build.VERSION.RELEASE)
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("error", e.message ?: "Health check failed")
         }
     }
 }
