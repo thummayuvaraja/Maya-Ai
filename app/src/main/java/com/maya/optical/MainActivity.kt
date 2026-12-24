@@ -30,6 +30,10 @@ import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        @Volatile var webLiveRunning: Boolean = false
+    }
+
     private lateinit var webView: WebView
     private lateinit var executor: MayaActionExecutor
     private var screenVision: MayaScreenVision? = null
@@ -233,23 +237,28 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         MayaOverlayService.setHiddenForAppForeground(this, false)
-        if (!MayaOverlayService.userHidOverlay && Settings.canDrawOverlays(this)) {
-            MayaOverlayService.start(this)
-        }
-        val hasKey = !getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
-            .getString("api_key", "")?.trim().isNullOrBlank()
-        if (webLiveActive && hasKey) {
-            // Seamless handoff to native Kotlin MayaLiveService so ColorOS NEVER freezes Maya in background!
+        val wasLive = webLiveActive || webLiveRunning
+        // Immediately kill WebView live socket + flush WebView AudioTrack BEFORE background service starts!
+        webLiveActive = false
+        webLiveRunning = false
+        if (this::nativeAudio.isInitialized) nativeAudio.stopAndFlush()
+        if (this::webView.isInitialized) {
             try {
                 webView.evaluateJavascript("window.onNativeHandoffToBg && window.onNativeHandoffToBg();", null)
             } catch (_: Throwable) {}
-            MayaLiveService.start(this, autoGreet = false)
-        } else if (MayaOverlayService.isRunning) {
-            try {
-                if (wakeLock?.isHeld == false) wakeLock?.acquire(10 * 60 * 1000L)
-                webView.onResume()
-                webView.resumeTimers()
-            } catch (_: Throwable) {}
+        }
+        val hasKey = !getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
+            .getString("api_key", "")?.trim().isNullOrBlank()
+        if (wasLive && hasKey) {
+            if (!MayaOverlayService.userHidOverlay && Settings.canDrawOverlays(this)) {
+                MayaOverlayService.start(this)
+            }
+            // Brief 220ms handoff delay so WebView socket is 100% closed -> ZERO two-voice overlap!
+            taskHandler.postDelayed({
+                if (!MayaOverlayService.appInForeground && !MayaLiveService.isRunning) {
+                    MayaLiveService.start(this, autoGreet = false)
+                }
+            }, 220L)
         }
     }
 
@@ -451,7 +460,7 @@ class MainActivity : AppCompatActivity() {
         fun clearNotifications(): String {
             val svc = MayaAccessibilityService.instance
                 ?: return JSONObject().put("ok", false).put("error", "Enable Maya Controls in Accessibility settings.").toString()
-            return JSONObject().put("ok", svc.clearNotifications()).toString()
+            return JSONObject().put("ok", svc.openAndClearNotificationsNow()).toString()
         }
 
         @JavascriptInterface
@@ -484,11 +493,7 @@ class MainActivity : AppCompatActivity() {
         fun closeRecentApps(): String {
             val svc = MayaAccessibilityService.instance
                 ?: return JSONObject().put("ok", false).put("error", "Enable Maya Controls.").toString()
-            svc.globalNav("recents")
-            taskHandler.postDelayed({
-                svc.tapByText("Close all") || svc.tapByText("Clear all") || svc.scroll("up")
-            }, 900L)
-            return JSONObject().put("ok", true).toString()
+            return JSONObject().put("ok", svc.closeRecentAppsNow()).toString()
         }
 
         @JavascriptInterface
@@ -513,9 +518,10 @@ class MainActivity : AppCompatActivity() {
             val ed = getSharedPreferences("maya_prefs", Context.MODE_PRIVATE).edit()
             if (apiKey.isNotBlank()) ed.putString("api_key", apiKey.trim())
             if (voiceName.isNotBlank()) ed.putString("voice_name", voiceName.trim())
-            if (accentHex.startsWith("#")) {
-                ed.putString("accent_hex", accentHex.trim())
-                MayaOverlayService.setAccentColor(this@MainActivity, accentHex.trim())
+            val c = accentHex.trim()
+            if (c.startsWith("#") || c.equals("rainbow", true) || c.equals("multicolor", true)) {
+                ed.putString("accent_hex", c)
+                MayaOverlayService.setAccentColor(this@MainActivity, c)
             }
             ed.apply()
         }
@@ -523,6 +529,20 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setWebLiveActive(active: Boolean) {
             webLiveActive = active
+            webLiveRunning = active
+            MayaWakeService.setPausedForLive(active || MayaLiveService.isRunning)
+        }
+
+        @JavascriptInterface
+        fun sleepMaya(): String {
+            webLiveActive = false
+            webLiveRunning = false
+            if (this@MainActivity::nativeAudio.isInitialized) nativeAudio.stopAndFlush()
+            MayaOverlayService.userHidOverlay = true
+            MayaOverlayService.stop(this@MainActivity)
+            MayaLiveService.stop(this@MainActivity)
+            MayaWakeService.setPausedForLive(false)
+            return JSONObject().put("ok", true).put("sleeping", true).toString()
         }
 
         @JavascriptInterface
@@ -608,7 +628,9 @@ class MainActivity : AppCompatActivity() {
                             "type" -> svc?.typeText(arg, step.optBoolean("submit", true))
                             "scroll" -> svc?.scroll(arg.ifBlank { "down" })
                             "back", "home", "notifications", "quick_settings", "close_panel" -> svc?.globalNav(act)
-                            "clear_notifications" -> svc?.clearNotifications()
+                            "clear_notifications" -> svc?.openAndClearNotificationsNow()
+                            "close_recent_apps" -> svc?.closeRecentAppsNow()
+                            "scroll_to_text" -> svc?.scrollToText(arg, 18, false)
                             "media" -> executor.mediaControl(arg)
                             "open_ir" -> executor.openIrRemote()
                             "settings" -> executor.setDeviceControl("settings", arg)
@@ -779,6 +801,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun playPcm24k(b64: String) {
+            if (MayaLiveService.isRunning) return
             nativeAudio.enqueueBase64Pcm(b64)
         }
 

@@ -38,36 +38,89 @@ class MayaActionExecutor(private val ctx: Context) {
     fun openApp(name: String): JSONObject {
         val q = name.trim().lowercase()
         val pm = ctx.packageManager
+        val wantClone = q.contains("clone") || q.contains("dual")
+
+        // 1) Launch strictly in PRIMARY user profile via LauncherApps (prevents opening ColorOS hidden Instagram Clone!)
+        fun launchPrimaryPackage(pkg: String, labelOverride: String? = null): JSONObject? {
+            return try {
+                val la = ctx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as android.content.pm.LauncherApps
+                val primaryUser = android.os.Process.myUserHandle()
+                val acts = la.getActivityList(pkg, primaryUser)
+                val first = acts.firstOrNull() ?: return null
+                MayaAccessibilityService.instance?.closeSystemPanel()
+                la.startMainActivity(first.componentName, primaryUser, null, null)
+                JSONObject()
+                    .put("ok", true)
+                    .put("opened", labelOverride ?: first.label.toString())
+                    .put("package", pkg)
+            } catch (_: Throwable) {
+                val launch = pm.getLaunchIntentForPackage(pkg) ?: return null
+                MayaAccessibilityService.instance?.closeSystemPanel()
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(launch)
+                JSONObject().put("ok", true).put("opened", labelOverride ?: pkg).put("package", pkg)
+            }
+        }
+
+        // Canonical primary package shortcuts (including OPPO ColorOS Notes/Notepad!)
+        if (!wantClone) {
+            val canonicalPkgs = when {
+                q == "instagram" || q == "insta" -> listOf("com.instagram.android")
+                q == "whatsapp" -> listOf("com.whatsapp")
+                q == "youtube" -> listOf("com.google.android.youtube")
+                q.contains("notepad") || q == "notes" || q == "note" -> listOf(
+                    "com.coloros.note", "com.oplus.notes", "com.oneplus.note",
+                    "com.google.android.keep", "com.socialnmobile.dictapps.notepad.color.note",
+                    "com.samsung.android.app.notes"
+                )
+                q == "uber" -> listOf("com.ubercab")
+                q == "rapido" -> listOf("com.rapido.passenger")
+                q == "ola" -> listOf("com.olacabs.customer")
+                q == "blinkit" -> listOf("com.grofers.customerapp")
+                else -> emptyList()
+            }
+            for (pkg in canonicalPkgs) {
+                val res = launchPrimaryPackage(pkg)
+                if (res != null) return res
+            }
+        }
+
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val allApps = pm.queryIntentActivities(launcher, 0)
-        // Filter out hidden/cloned dual apps unless user explicitly asked for 'clone'
-        val apps = if (q.contains("clone") || q.contains("dual")) allApps else allApps.filter {
+        val apps = if (wantClone) allApps else allApps.filter {
             val lbl = it.loadLabel(pm).toString().lowercase()
             !lbl.contains("clone") && !lbl.contains("dual") && !lbl.contains("parallel")
         }.ifEmpty { allApps }
 
-        // Strict priority: 1) Exact label match, 2) Starts-with match, 3) Contains match, 4) Fuzzy Levenshtein (AutoTune -> OuterTune!)
-        val hit = apps.firstOrNull { it.loadLabel(pm).toString().trim().lowercase() == q }
-            ?: apps.firstOrNull { it.loadLabel(pm).toString().trim().lowercase().startsWith(q) }
-            ?: apps.firstOrNull {
-                val lbl = it.loadLabel(pm).toString().lowercase()
-                val pkg = it.activityInfo.packageName.lowercase()
-                lbl.contains(q) || pkg.contains(q)
-            }
-            ?: apps.minByOrNull { editDist(q, it.loadLabel(pm).toString().trim().lowercase()) }
-                ?.takeIf { editDist(q, it.loadLabel(pm).toString().trim().lowercase()) <= 3 }
+        val searchTerms = if (q.contains("notepad")) listOf("notepad", "notes", "keep", "memo") else listOf(q)
+        var hit: android.content.pm.ResolveInfo? = null
+        for (term in searchTerms) {
+            hit = apps.firstOrNull { it.loadLabel(pm).toString().trim().lowercase() == term }
+                ?: apps.firstOrNull { it.loadLabel(pm).toString().trim().lowercase().startsWith(term) }
+                ?: apps.firstOrNull {
+                    val lbl = it.loadLabel(pm).toString().lowercase()
+                    val pkg = it.activityInfo.packageName.lowercase()
+                    lbl.contains(term) || pkg.contains(term)
+                }
+                ?: apps.minByOrNull { editDist(term, it.loadLabel(pm).toString().trim().lowercase()) }
+                    ?.takeIf { editDist(term, it.loadLabel(pm).toString().trim().lowercase()) <= 3 }
+            if (hit != null) break
+        }
         return if (hit != null) {
-            val launch = pm.getLaunchIntentForPackage(hit.activityInfo.packageName)
-            if (launch != null) {
-                MayaAccessibilityService.instance?.closeSystemPanel()
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                ctx.startActivity(launch)
-                JSONObject()
-                    .put("ok", true)
-                    .put("opened", hit.loadLabel(pm).toString())
-                    .put("package", hit.activityInfo.packageName)
+            val pkg = hit.activityInfo.packageName
+            val lbl = hit.loadLabel(pm).toString()
+            if (!wantClone) {
+                launchPrimaryPackage(pkg, lbl) ?: JSONObject().put("ok", false).put("error", "Launch intent missing")
             } else {
-                JSONObject().put("ok", false).put("error", "Launch intent missing")
+                val launch = pm.getLaunchIntentForPackage(pkg)
+                if (launch != null) {
+                    MayaAccessibilityService.instance?.closeSystemPanel()
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(launch)
+                    JSONObject().put("ok", true).put("opened", lbl).put("package", pkg)
+                } else {
+                    JSONObject().put("ok", false).put("error", "Launch intent missing")
+                }
             }
         } else {
             JSONObject().put("ok", false).put("error", "App not found: $name")

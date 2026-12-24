@@ -32,11 +32,11 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * v3.1 Pure Native Kotlin Always-On Background Gemini Live Engine:
- * - Zero WebView dependency when running over Home Screen / YouTube / WhatsApp / OuterTune
- * - Immune to ColorOS 45-60s background WebView JS/mic freezing
- * - Native 16kHz AudioRecord mic -> OkHttp WebSocket -> Native 24kHz AudioTrack speaker
- * - Executes all hands-free phone actions directly with the color-synced animated PC cursor
+ * v3.2 Unified Native Kotlin Background Gemini Live Engine:
+ * - Single-voice guarantee (auto-pauses MayaWakeService, blocks WebView duplicate audio)
+ * - Clean "Close Maya" sleep_maya tool (closes ring + cursor + service, re-arms silent wake word)
+ * - On-demand Reel/YouTube audio listening via listen_media_audio (switches MIC without AEC)
+ * - Full multi-task chaining (run_task_plan), ColorOS recents/notifications clearing, 18-scroll scroll_to_text
  */
 class MayaLiveService : Service() {
 
@@ -47,7 +47,7 @@ class MayaLiveService : Service() {
         private const val CH_ID = "maya_live_bg_ch"
 
         @Volatile var isRunning: Boolean = false
-        @Volatile private var pausedState: Boolean = false
+        @Volatile var isPaused: Boolean = false
         @Volatile private var activeInstance: MayaLiveService? = null
 
         private val MODEL_CANDIDATES = listOf(
@@ -57,19 +57,25 @@ class MayaLiveService : Service() {
         )
 
         fun start(ctx: Context, autoGreet: Boolean = false) {
-            val i = Intent(ctx, MayaLiveService::class.java)
-                .setAction(ACTION_START)
-                .putExtra("auto_greet", autoGreet)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+            try {
+                val i = Intent(ctx, MayaLiveService::class.java)
+                    .setAction(ACTION_START)
+                    .putExtra("auto_greet", autoGreet)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+            } catch (_: Throwable) {}
         }
 
         fun stop(ctx: Context) {
-            if (!isRunning) return
-            ctx.startService(Intent(ctx, MayaLiveService::class.java).setAction(ACTION_STOP))
+            val inst = activeInstance
+            if (inst != null) {
+                inst.mainHandler.post { inst.stopSelf() }
+            } else if (isRunning) {
+                try { ctx.stopService(Intent(ctx, MayaLiveService::class.java)) } catch (_: Throwable) {}
+            }
         }
 
-        fun setPaused(paused: Boolean) {
-            pausedState = paused
+        fun updatePaused(paused: Boolean) {
+            isPaused = paused
             if (paused) activeInstance?.audioPlayer?.stopAndFlush()
         }
     }
@@ -87,6 +93,7 @@ class MayaLiveService : Service() {
     private val toolPool = Executors.newSingleThreadExecutor()
     private val micRunning = AtomicBoolean(false)
     private var micThread: Thread? = null
+    @Volatile private var rawMediaListenMode = false
     private var modelIdx = 0
     private var setupComplete = false
     private var wantAutoGreet = false
@@ -98,8 +105,10 @@ class MayaLiveService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
-        pausedState = false
+        isPaused = false
         activeInstance = this
+        // Pause wake-word SpeechRecognizer so there are ZERO beeps and ZERO mic clashes!
+        MayaWakeService.setPausedForLive(true)
         executor = MayaActionExecutor(this)
         audioPlayer = MayaAudioPlayer()
         try {
@@ -119,8 +128,8 @@ class MayaLiveService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_PAUSE -> {
-                pausedState = intent.getBooleanExtra("paused", false)
-                if (pausedState) audioPlayer?.stopAndFlush()
+                isPaused = intent.getBooleanExtra("paused", false)
+                if (isPaused) audioPlayer?.stopAndFlush()
                 return START_STICKY
             }
             else -> {
@@ -198,35 +207,45 @@ class MayaLiveService : Service() {
 
     private fun sendSetupPayload(webSocket: WebSocket, model: String, voiceName: String) {
         val sysPrompt = """
-You are Maya, the user's warm, quick, playful Indian best-friend voice assistant running hands-free on their OPPO K14 Plus (Android 17, ColorOS 17).
+You are Maya, the user's fast, warm, sharp Indian best-friend voice assistant running hands-free on their OPPO K14 Plus (Android 17, ColorOS 17).
 STYLE:
-- Sound like a natural, expressive young Indian woman on a phone call (fluent in English, Telugu, Hindi, Hinglish). Keep replies short (1-2 crisp sentences, under ~25 words).
-- Act immediately with tools instead of saying "you have to click it". Never ask the user to tap anything manually!
-CRITICAL HANDS-FREE RULES:
-1. IN-APP FIRST PRIORITY: NEVER open Chrome or Google search unless the user explicitly asks to search Google/Chrome/web.
-2. When the user says "play [song]" on YouTube, call `play_youtube` (it skips Sponsored ads automatically and taps the real video).
-3. When the user is in OuterTune, Spotify, WhatsApp, Instagram, or any app and asks to play a track or search something, FIRST check `read_screen` or call `tap_play_or_track` / `search_in_app` INSIDE that app—NEVER open Chrome!
-4. When the user says "open settings" while inside an app (WhatsApp, Instagram, YouTube, OuterTune), call `device_control(kind="settings", value="in_app")` to open that app's settings first. Only open phone settings if they say "phone settings" or a system setting like Wi-Fi/Bluetooth/Battery.
-5. For notifications, scrolling, tapping, typing, or messaging: use `screen_action`, `read_screen`, and `run_task_plan` cleanly. Every action visibly moves your color-synced cursor.
-6. When the user asks to change your color (e.g. blue, red, cyan, purple, gold, green, pink, white), call `change_theme_color` with the hex code so both the floating ring and cursor update instantly!
+- Natural, expressive young Indian female voice (fluent in English, Telugu, Hindi, Hinglish). Keep replies ultra-crisp (1-2 short sentences, under ~22 words).
+- Act FAST with tools. NEVER tell the user to tap anything manually.
+CRITICAL ZERO-LIE & HANDS-FREE RULES:
+1. ZERO-LIE RULE: NEVER claim an action succeeded unless the tool returned ok=true! If a tool returns ok=false, call read_screen and try tapping the real button, or honestly tell the user what stopped it.
+2. SLEEP / CLOSE MAYA: If the user says "close Maya", "stop Maya", "go to sleep", or "bye Maya", immediately call `sleep_maya`!
+3. MULTI-TASK CHAINING: If the user asks for 2+ things in one sentence (e.g. "go home, close recent apps, AND clear notifications"), call `run_task_plan` with ALL steps in order so every single task completes!
+4. LISTEN TO REELS / YOUTUBE AUDIO: If the user asks "can you listen to this reel / video / song and explain?", NEVER say "I can't hear external audio"! Immediately call `listen_media_audio(seconds="10")`, stay quiet while listening, then explain what you heard!
+5. IN-APP FIRST PRIORITY: NEVER open Chrome/Google unless asked for Google/Chrome/web. Use `play_youtube` for YouTube (skips Sponsored ads), `tap_play_or_track` / `search_in_app` inside OuterTune/WhatsApp/Instagram/Notes, and `device_control(kind="settings", value="in_app")` for in-app settings.
+6. DEEP SCROLL: When the user says "scroll until you find X" (like finding Maya in Widgets or a video/document), call `scroll_to_text(query="X", max_scrolls="18", tap_when_found="false")` so it keeps scrolling until found!
+7. COLOR SYNC: When asked to change color, call `change_theme_color` so both the Optical Ring and PC cursor change immediately.
         """.trimIndent()
 
         val decls = JSONArray()
-            .put(fnDecl("open_app", "Open any installed app on the phone (e.g. YouTube, OuterTune, WhatsApp, Instagram).", mapOf("app_name" to "App name")))
-            .put(fnDecl("play_youtube", "Search YouTube and automatically tap the first REAL video (skipping Sponsored ads).", mapOf("query" to "Song or video query")))
+            .put(fnDecl("open_app", "Open any primary installed app (Instagram, WhatsApp, YouTube, OuterTune, Notepad/Notes, Uber, Rapido, Blinkit).", mapOf("app_name" to "App name")))
+            .put(fnDecl("play_youtube", "Search YouTube and automatically tap the first REAL video matching the query (skipping Sponsored/Amazon Music ads).", mapOf("query" to "Song or video query")))
             .put(fnDecl("search_in_app", "Search directly INSIDE a named app or 'current' app. Never opens Chrome unless app is google/chrome.", mapOf("app" to "App name or 'current'", "query" to "Search text")))
-            .put(fnDecl("tap_play_or_track", "Tap a track name or Play/Resume button already visible on screen (great for OuterTune/music apps).", mapOf("query" to "Track name or empty for Play")))
+            .put(fnDecl("tap_play_or_track", "Tap a track name or Play/Resume button already visible on screen.", mapOf("query" to "Track name or empty for Play")))
             .put(fnDecl("read_screen", "Read visible clickable buttons, text, and inputs on the current screen.", emptyMap()))
-            .put(fnDecl("screen_action", "Perform a screen action with the visible cursor: tap_text, type, scroll, back, home, recents, notifications, quick_settings, close_panel, tap.", mapOf("type" to "Action type", "text_or_dir" to "Button text, text to type, or scroll direction (down/up/left/right)", "x" to "Optional x coordinate", "y" to "Optional y coordinate")))
+            .put(fnDecl("screen_action", "Perform a screen action with the visible cursor: tap_text, type, double_tap, long_press, scroll, back, home, recents, notifications, quick_settings, close_panel, split_screen, tap.", mapOf("type" to "Action type", "text_or_dir" to "Button text, text to type, or scroll direction (down/up/left/right)", "x" to "Optional x", "y" to "Optional y")))
+            .put(fnDecl("run_task_plan", "Execute multiple sequential actions in one chain (e.g. home -> close_recent_apps -> clear_notifications, or open_app -> tap_text -> type). steps_json is a JSON array of {action, arg, app, wait_ms}.", mapOf("steps_json" to "JSON array of step objects")))
+            .put(fnDecl("close_recent_apps", "Open Recents and tap Close / Clear all to actually clear recent apps.", emptyMap()))
+            .put(fnDecl("clear_notifications", "Pull down the notification shade and tap Clear all.", emptyMap()))
+            .put(fnDecl("scroll_to_text", "Keep scrolling down (up to 18 times) until target text/widget/item appears on screen.", mapOf("query" to "Text to find", "max_scrolls" to "Max scrolls (default 18)", "tap_when_found" to "true or false")))
+            .put(fnDecl("listen_media_audio", "Temporarily listen to the phone speaker audio (Instagram Reel, YouTube video, song) for N seconds so you can understand and explain it.", mapOf("seconds" to "Seconds to listen (e.g. 10)")))
+            .put(fnDecl("sleep_maya", "Close Maya floating ring + cursor and go to sleep until woken again with 'Hey Maya'.", emptyMap()))
             .put(fnDecl("media_control", "Control music/video playback: play, pause, next, previous, forward, rewind.", mapOf("action" to "play, pause, next, previous, forward, rewind")))
-            .put(fnDecl("device_control", "Control flashlight, volume, alarm, timer, or settings (use value='in_app' for current app settings, or wifi/bluetooth/battery/phone for system).", mapOf("kind" to "flashlight, volume, alarm, timer, settings", "value" to "Control value")))
+            .put(fnDecl("device_control", "Control flashlight, volume, alarm, timer, or settings (value='in_app' for current app settings, or wifi/bluetooth/battery/phone for system).", mapOf("kind" to "flashlight, volume, alarm, timer, settings", "value" to "Control value")))
             .put(fnDecl("social_action", "Like, comment, share, subscribe, follow, or next_reel on YouTube/Instagram.", mapOf("action" to "like, comments, comment, share, follow, next_reel", "text" to "Optional comment text")))
-            .put(fnDecl("change_theme_color", "Change Maya's floating Optical Ring and PC cursor color instantly.", mapOf("hex" to "Hex color like #FF1F3D (red), #00D4FF (cyan), #3B82F6 (blue), #A855F7 (purple), #10B981 (green), #F59E0B (gold), #EC4899 (pink), #FFFFFF (white)")))
+            .put(fnDecl("change_theme_color", "Change Maya's floating Optical Ring and PC cursor color instantly.", mapOf("hex" to "Color name or hex: red, black, multicolor/rainbow, purple, silver, gold, cyan, blue, green, pink, orange, white, or #RRGGBB")))
             .put(fnDecl("set_cursor_visible", "Show or hide the floating PC arrow cursor.", mapOf("visible" to "true or false")))
-            .put(fnDecl("control_capsule", "Show or hide the floating Optical Ring overlay.", mapOf("action" to "open or close")))
             .put(fnDecl("get_notifications", "Read recent non-OTP notifications.", emptyMap()))
-            .put(fnDecl("clear_notifications", "Clear all notifications in the shade.", emptyMap()))
-            .put(fnDecl("scroll_to_text", "Scroll down until specific text appears on screen.", mapOf("query" to "Text to find")))
+            .put(fnDecl("copy_screen_text", "Copy visible text from the current screen to clipboard.", mapOf("from_hint" to "Optional start word", "to_hint" to "Optional end word")))
+            .put(fnDecl("edit_field", "Paste, cut, select_all, or rewrite text inside the focused input box.", mapOf("op" to "paste, cut, select_all, rewrite", "new_text" to "Replacement text for rewrite")))
+            .put(fnDecl("set_brightness", "Set screen brightness percentage (5-100).", mapOf("percent" to "Number 5 to 100")))
+            .put(fnDecl("set_reminder", "Set a reminder or alarm.", mapOf("title" to "Reminder title", "hour" to "Hour 0-23", "minute" to "Minute 0-59")))
+            .put(fnDecl("get_phone_health", "Check battery, storage, RAM, and temperature.", emptyMap()))
+            .put(fnDecl("list_installed_apps", "List installed apps on the phone.", emptyMap()))
 
         val setup = JSONObject().put(
             "setup", JSONObject()
@@ -301,8 +320,14 @@ CRITICAL HANDS-FREE RULES:
                 val outTr = sc.optJSONObject("outputTranscription")?.optString("text", "").orEmpty()
                 if (outTr.isNotEmpty()) {
                     currentSubtitle.append(outTr)
-                    val trimmed = currentSubtitle.toString().trim()
-                    MayaOverlayService.updateSubtitle(this, trimmed.takeLast(110))
+                    val full = currentSubtitle.toString().trim()
+                    // Keep last ~140 chars on a clean word boundary so text never cuts mid-word!
+                    val cleanSub = if (full.length > 140) {
+                        val tail = full.takeLast(140)
+                        val sp = tail.indexOf(' ')
+                        if (sp in 1..20) tail.substring(sp + 1) else tail
+                    } else full
+                    MayaOverlayService.updateSubtitle(this, cleanSub)
                 }
                 val mt = sc.optJSONObject("modelTurn")
                 val parts = mt?.optJSONArray("parts")
@@ -319,7 +344,7 @@ CRITICAL HANDS-FREE RULES:
                 }
                 if (sc.optBoolean("turnComplete", false)) {
                     MayaOverlayService.setHudState(this, "listen")
-                    mainHandler.postDelayed({ currentSubtitle.setLength(0) }, 2200L)
+                    mainHandler.postDelayed({ currentSubtitle.setLength(0) }, 2600L)
                 }
             }
 
@@ -334,11 +359,13 @@ CRITICAL HANDS-FREE RULES:
 
     private fun executeToolCalls(calls: JSONArray) {
         val responses = JSONArray()
+        var shouldSleepAfter = false
         for (i in 0 until calls.length()) {
             val fc = calls.getJSONObject(i)
             val id = fc.optString("id", "call_$i")
             val name = fc.optString("name", "")
             val args = fc.optJSONObject("args") ?: JSONObject()
+            if (name == "sleep_maya") shouldSleepAfter = true
             val result = runSingleTool(name, args)
             responses.put(
                 JSONObject()
@@ -350,12 +377,36 @@ CRITICAL HANDS-FREE RULES:
         val payload = JSONObject().put("toolResponse", JSONObject().put("functionResponses", responses))
         ws?.send(payload.toString())
         MayaOverlayService.setHudState(this, "listen")
+        if (shouldSleepAfter) {
+            mainHandler.postDelayed({
+                MayaOverlayService.userHidOverlay = true
+                MayaOverlayService.stop(this)
+                stopSelf()
+            }, 1800L)
+        }
     }
 
     private fun runSingleTool(name: String, args: JSONObject): JSONObject {
         val svc = MayaAccessibilityService.instance
         return try {
             when (name) {
+                "sleep_maya" -> {
+                    MayaOverlayService.updateSubtitle(this, "Going to sleep — say 'Hey Maya' anytime.")
+                    JSONObject().put("ok", true).put("sleeping", true)
+                }
+                "listen_media_audio" -> {
+                    val secs = (args.optString("seconds", "9").toIntOrNull() ?: 9).coerceIn(4, 15)
+                    MayaOverlayService.updateSubtitle(this, "Listening to phone audio (${secs}s)...")
+                    audioPlayer?.stopAndFlush()
+                    rawMediaListenMode = true
+                    stopMicCapture()
+                    startMicCapture()
+                    try { Thread.sleep(secs * 1000L) } catch (_: Throwable) {}
+                    rawMediaListenMode = false
+                    stopMicCapture()
+                    startMicCapture()
+                    JSONObject().put("ok", true).put("listenedSeconds", secs).put("note", "Captured live speaker audio. Explain what you heard.")
+                }
                 "open_app" -> {
                     MayaSfx.playChime()
                     executor.openApp(args.optString("app_name", ""))
@@ -363,9 +414,14 @@ CRITICAL HANDS-FREE RULES:
                 "play_youtube" -> {
                     val q = args.optString("query", "")
                     val res = executor.searchInApp("youtube", q)
-                    try { Thread.sleep(2300) } catch (_: Throwable) {}
-                    val tapped = MayaAccessibilityService.instance?.tapFirstRealYoutubeVideo(q) ?: false
-                    res.put("playedRealVideo", tapped)
+                    var tapped = false
+                    try { Thread.sleep(1400) } catch (_: Throwable) {}
+                    for (attempt in 0 until 3) {
+                        tapped = MayaAccessibilityService.instance?.tapFirstRealYoutubeVideo(q) ?: false
+                        if (tapped) break
+                        try { Thread.sleep(650) } catch (_: Throwable) {}
+                    }
+                    res.put("ok", tapped).put("playedRealVideo", tapped)
                 }
                 "search_in_app" -> {
                     MayaSfx.playChime()
@@ -376,6 +432,48 @@ CRITICAL HANDS-FREE RULES:
                     JSONObject().put("ok", ok)
                 }
                 "read_screen" -> svc?.readScreenTree() ?: JSONObject().put("ok", false).put("error", "Enable Maya Controls.")
+                "close_recent_apps" -> {
+                    val ok = svc?.closeRecentAppsNow() ?: false
+                    JSONObject().put("ok", ok).put("action", "close_recent_apps")
+                }
+                "clear_notifications" -> {
+                    val ok = svc?.openAndClearNotificationsNow() ?: false
+                    JSONObject().put("ok", ok).put("action", "clear_notifications")
+                }
+                "scroll_to_text" -> {
+                    val q = args.optString("query", "")
+                    val maxS = args.optString("max_scrolls", "18").toIntOrNull() ?: 18
+                    val tapIt = args.optString("tap_when_found", "false").lowercase() == "true"
+                    svc?.scrollToText(q, maxS, tapIt) ?: JSONObject().put("ok", false)
+                }
+                "run_task_plan" -> {
+                    val arr = JSONArray(args.optString("steps_json", "[]"))
+                    val results = JSONArray()
+                    val maxSteps = minOf(arr.length(), 20)
+                    for (idx in 0 until maxSteps) {
+                        val step = arr.getJSONObject(idx)
+                        val act = step.optString("action", "").lowercase()
+                        val arg = step.optString("arg", "")
+                        val waitMs = step.optLong("wait_ms", 850L).coerceIn(250L, 3500L)
+                        val stepOk = when (act) {
+                            "open_app" -> executor.openApp(arg).optBoolean("ok")
+                            "search_in_app" -> executor.searchInApp(step.optString("app", "current"), arg).optBoolean("ok")
+                            "tap_text" -> svc?.tapByText(arg) ?: false
+                            "type" -> svc?.typeText(arg, step.optBoolean("submit", true)) ?: false
+                            "scroll" -> svc?.scroll(arg.ifBlank { "down" }) ?: false
+                            "scroll_to_text" -> svc?.scrollToText(arg, 18, false)?.optBoolean("ok") ?: false
+                            "close_recent_apps" -> svc?.closeRecentAppsNow() ?: false
+                            "clear_notifications" -> svc?.openAndClearNotificationsNow() ?: false
+                            "back", "home", "recents", "notifications", "quick_settings", "close_panel" -> svc?.globalNav(act) ?: false
+                            "media" -> executor.mediaControl(arg).optBoolean("ok")
+                            "settings" -> executor.setDeviceControl("settings", arg).optBoolean("ok")
+                            else -> false
+                        }
+                        results.put(JSONObject().put("step", act).put("ok", stepOk))
+                        if (idx < maxSteps - 1) try { Thread.sleep(waitMs) } catch (_: Throwable) {}
+                    }
+                    JSONObject().put("ok", true).put("steps", results)
+                }
                 "screen_action" -> {
                     if (svc == null) JSONObject().put("ok", false).put("error", "Enable Maya Controls.")
                     else if (!svc.ensureSafe()) JSONObject().put("ok", false).put("blocked", true)
@@ -391,7 +489,7 @@ CRITICAL HANDS-FREE RULES:
                             "tap_text" -> svc.tapByText(arg)
                             "scroll" -> svc.scroll(arg.ifBlank { "down" })
                             "type" -> svc.typeText(arg, true)
-                            "back", "home", "recents", "notifications", "quick_settings", "close_panel" -> svc.globalNav(type)
+                            "back", "home", "recents", "notifications", "quick_settings", "close_panel", "split_screen" -> svc.globalNav(type)
                             else -> false
                         }
                         JSONObject().put("ok", ok).put("type", type)
@@ -407,7 +505,10 @@ CRITICAL HANDS-FREE RULES:
                         "comments", "open_comments" -> (svc?.tapByText("Comment") ?: false) || (svc?.tapByText("Comments") ?: false)
                         "comment" -> {
                             val opened = (svc?.tapByText("Add a comment") ?: false) || (svc?.tapByText("Comment") ?: false)
-                            if (txt.isNotBlank()) svc?.typeText(txt, true) ?: false else opened
+                            if (txt.isNotBlank()) {
+                                try { Thread.sleep(450) } catch (_: Throwable) {}
+                                svc?.typeText(txt, true) ?: false
+                            } else opened
                         }
                         "share" -> (svc?.tapByText("Share") ?: false) || (svc?.tapByText("Send") ?: false)
                         "subscribe", "follow" -> (svc?.tapByText("Subscribe") ?: false) || (svc?.tapByText("Follow") ?: false)
@@ -417,30 +518,38 @@ CRITICAL HANDS-FREE RULES:
                     JSONObject().put("ok", ok).put("action", act)
                 }
                 "change_theme_color" -> {
-                    val hex = args.optString("hex", "#FF1F3D").trim()
-                    val validHex = if (Regex("^#[0-9a-fA-F]{6}$").matches(hex)) hex else "#FF1F3D"
-                    MayaOverlayService.setAccentColor(this, validHex)
-                    JSONObject().put("ok", true).put("color", validHex)
+                    val raw = args.optString("hex", "#FF1F3D").trim().lowercase()
+                    val resolved = when {
+                        raw.contains("rainbow") || raw.contains("multi") -> "rainbow"
+                        raw.contains("black") || raw.contains("obsidian") -> "#141418"
+                        raw.contains("silver") -> "#CBD5E1"
+                        raw.contains("gold") -> "#FBBF24"
+                        raw.contains("purple") || raw.contains("violet") -> "#A855F7"
+                        raw.contains("red") || raw.contains("crimson") -> "#FF1F3D"
+                        raw.contains("cyan") -> "#38E1FF"
+                        raw.contains("blue") -> "#3B82F6"
+                        raw.contains("green") || raw.contains("emerald") -> "#22C55E"
+                        raw.contains("pink") -> "#F472B6"
+                        raw.contains("orange") -> "#FB923C"
+                        raw.contains("white") -> "#F8FAFC"
+                        Regex("^#[0-9a-f]{6}$").matches(raw) -> raw.uppercase()
+                        else -> "#FF1F3D"
+                    }
+                    MayaOverlayService.setAccentColor(this, resolved)
+                    JSONObject().put("ok", true).put("color", resolved)
                 }
                 "set_cursor_visible" -> {
                     val vis = args.optString("visible", "true").lowercase() != "false"
                     MayaOverlayService.setCursorVisible(this, vis)
                     JSONObject().put("ok", true).put("cursorVisible", vis)
                 }
-                "control_capsule" -> {
-                    val act = args.optString("action", "open").lowercase()
-                    if (act.contains("close") || act.contains("hide") || act.contains("off")) {
-                        MayaOverlayService.userHidOverlay = true
-                        MayaOverlayService.stop(this)
-                    } else {
-                        MayaOverlayService.userHidOverlay = false
-                        MayaOverlayService.start(this)
-                    }
-                    JSONObject().put("ok", true).put("action", act)
-                }
                 "get_notifications" -> JSONObject().put("ok", true).put("notifications", MayaNotificationListener.getRecent(8))
-                "clear_notifications" -> JSONObject().put("ok", svc?.clearNotifications() ?: false)
-                "scroll_to_text" -> svc?.scrollToText(args.optString("query", "")) ?: JSONObject().put("ok", false)
+                "copy_screen_text" -> svc?.copyVisibleText(args.optString("from_hint", ""), args.optString("to_hint", "")) ?: JSONObject().put("ok", false)
+                "edit_field" -> svc?.editFieldAction(args.optString("op", "paste"), args.optString("new_text", "")) ?: JSONObject().put("ok", false)
+                "set_brightness" -> executor.setBrightness(args.optString("percent", "60").toIntOrNull() ?: 60)
+                "set_reminder" -> executor.setReminder(args.optString("title", "Maya Reminder"), args.optString("hour", "8").toIntOrNull() ?: 8, args.optString("minute", "0").toIntOrNull() ?: 0)
+                "get_phone_health" -> executor.getPhoneHealth()
+                "list_installed_apps" -> executor.listInstalledApps()
                 else -> JSONObject().put("ok", false).put("error", "Unknown tool: $name")
             }
         } catch (e: Exception) {
@@ -454,6 +563,7 @@ CRITICAL HANDS-FREE RULES:
             micRunning.set(false)
             return
         }
+        val useRawMic = rawMediaListenMode
         micThread = Thread {
             val sampleRate = 16000
             val minBuf = AudioRecord.getMinBufferSize(
@@ -463,8 +573,9 @@ CRITICAL HANDS-FREE RULES:
             ).coerceAtLeast(3200)
             var rec: AudioRecord? = null
             try {
+                val primarySource = if (useRawMic) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.VOICE_COMMUNICATION
                 rec = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    primarySource,
                     sampleRate,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
@@ -481,10 +592,10 @@ CRITICAL HANDS-FREE RULES:
                     )
                 }
                 rec.startRecording()
-                val buf = ByteArray(3200) // ~100ms chunks at 16kHz PCM16
+                val buf = ByteArray(1600) // ~50ms low-latency chunks at 16kHz PCM16
                 while (micRunning.get() && !destroyed) {
                     val read = rec.read(buf, 0, buf.size)
-                    if (read > 0 && !pausedState && setupComplete) {
+                    if (read > 0 && !isPaused && setupComplete) {
                         val b64 = Base64.encodeToString(buf, 0, read, Base64.NO_WRAP)
                         val chunk = JSONObject().put(
                             "realtimeInput", JSONObject().put(
@@ -525,6 +636,8 @@ CRITICAL HANDS-FREE RULES:
         audioPlayer = null
         toolPool.shutdownNow()
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Throwable) {}
+        // Re-arm silent "Hey Maya" wake listener cleanly when Maya goes to sleep!
+        MayaWakeService.setPausedForLive(false)
         super.onDestroy()
     }
 
@@ -545,7 +658,7 @@ CRITICAL HANDS-FREE RULES:
         }
         return builder
             .setContentTitle("Maya Live Hands-Free Active")
-            .setContentText("Listening seamlessly over Home Screen & apps.")
+            .setContentText("Say 'Close Maya' anytime to sleep.")
             .setSmallIcon(R.drawable.ic_tile_maya)
             .setOngoing(true)
             .build()

@@ -36,32 +36,18 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * v3.1 Home-Screen Floating Optical Ring + Color-Synced Tiny PC Cursor:
- * - Pure rotating glowing Itachi Optical Core Ring (ZERO box/pill chrome, matches in-app ring 1:1)
- * - Compact 2-line subtitle pill directly below the ring
- * - Tiny 48dp x 48dp PC arrow cursor synced to ring color (ZERO ColorOS full-screen overlay warning!)
- * - Visibly glides, taps, and drags for EVERY action (notifications, scrolls, taps, search bars)
- * - Auto-hides inside MainActivity so there is NEVER a double floating window
+ * v3.3 Rock-Solid Floating Optical Ring + Color-Synced Tiny PC Cursor:
+ * - Direct in-process dispatch (ZERO background startService crashes -> Accessibility NEVER malfunctions!)
+ * - Dual-stage Optical Core animation (3-Tomoe Sharingan <-> 3-Blade Mangekyo burst)
+ * - Full color support: Red, Black/Obsidian, Multicolor/Rainbow, Purple, Silver, Gold, Cyan, Blue, Emerald, Pink, Orange, White
+ * - Fixed-width container so spinning ring NEVER shakes or slides when subtitles update
+ * - Tiny 48dp x 48dp color-synced PC arrow cursor (ZERO ColorOS warning)
  */
 class MayaOverlayService : Service() {
 
     companion object {
         const val ACTION_START = "com.maya.optical.OVERLAY_START"
         const val ACTION_STOP = "com.maya.optical.OVERLAY_STOP"
-        const val ACTION_GUIDE = "com.maya.optical.OVERLAY_GUIDE"
-        const val ACTION_CURSOR = "com.maya.optical.OVERLAY_CURSOR"
-        const val ACTION_CURSOR_SWIPE = "com.maya.optical.OVERLAY_CURSOR_SWIPE"
-        const val ACTION_SHIELD = "com.maya.optical.OVERLAY_SHIELD"
-        const val ACTION_SUBTITLE = "com.maya.optical.OVERLAY_SUBTITLE"
-        const val ACTION_SUB_VISIBLE = "com.maya.optical.OVERLAY_SUB_VISIBLE"
-        const val ACTION_COLOR = "com.maya.optical.OVERLAY_COLOR"
-        const val ACTION_PAUSED = "com.maya.optical.OVERLAY_PAUSED"
-        const val ACTION_BOXES = "com.maya.optical.OVERLAY_BOXES"
-        const val ACTION_APPROVE = "com.maya.optical.OVERLAY_APPROVE"
-        const val ACTION_HUD_STATE = "com.maya.optical.OVERLAY_HUD_STATE"
-        const val ACTION_SMART_CHIP = "com.maya.optical.OVERLAY_SMART_CHIP"
-        const val ACTION_CURSOR_VISIBLE = "com.maya.optical.OVERLAY_CURSOR_VISIBLE"
-        const val ACTION_FG_HIDDEN = "com.maya.optical.OVERLAY_FG_HIDDEN"
 
         private const val CH_ID = "maya_overlay_ch"
         private const val AUTO_OFF_MS = 20 * 60 * 1000L
@@ -71,123 +57,160 @@ class MayaOverlayService : Service() {
         @Volatile var userHidOverlay: Boolean = false
         @Volatile var appInForeground: Boolean = false
         @Volatile var currentAccentHex: String = "#FF1F3D"
+        @Volatile var isRainbowMode: Boolean = false
+        @Volatile private var activeService: MayaOverlayService? = null
+
         @Volatile var onTogglePauseFromOverlay: ((Boolean) -> Unit)? = null
         @Volatile var onApprovalDecision: ((String, Boolean) -> Unit)? = null
         @Volatile var onSmartChipAction: ((String, String) -> Unit)? = null
 
         fun start(ctx: Context) {
             if (!Settings.canDrawOverlays(ctx)) return
-            val i = Intent(ctx, MayaOverlayService::class.java).setAction(ACTION_START)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+            val existing = activeService
+            if (existing != null && isRunning) {
+                existing.postUi { existing.showFloatingWindow() }
+                return
+            }
+            try {
+                val i = Intent(ctx, MayaOverlayService::class.java).setAction(ACTION_START)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+            } catch (_: Throwable) {}
         }
 
         fun stop(ctx: Context) {
-            if (!isRunning) return
-            ctx.startService(Intent(ctx, MayaOverlayService::class.java).setAction(ACTION_STOP))
+            val existing = activeService
+            if (existing != null) {
+                existing.postUi { existing.stopSelf() }
+            } else if (isRunning) {
+                try { ctx.stopService(Intent(ctx, MayaOverlayService::class.java)) } catch (_: Throwable) {}
+            }
         }
 
         fun setHiddenForAppForeground(ctx: Context, hidden: Boolean) {
             appInForeground = hidden
-            if (!isRunning || !Settings.canDrawOverlays(ctx)) return
-            ctx.startService(
-                Intent(ctx, MayaOverlayService::class.java)
-                    .setAction(ACTION_FG_HIDDEN)
-                    .putExtra("hidden", hidden)
-            )
+            activeService?.let { svc ->
+                svc.postUi { svc.applyForegroundVisibility() }
+            }
         }
 
         fun showGuide(ctx: Context, x: Float, y: Float, radius: Float, label: String) {
-            if (!Settings.canDrawOverlays(ctx)) return
-            val i = Intent(ctx, MayaOverlayService::class.java).apply {
-                action = ACTION_GUIDE
-                putExtra("x", x); putExtra("y", y); putExtra("r", radius); putExtra("label", label)
+            activeService?.let { svc ->
+                svc.postUi {
+                    svc.showFloatingWindow()
+                    svc.showReticle(x, y, radius, label, 4500L)
+                }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
         }
 
         fun showCursor(ctx: Context, x: Float, y: Float, label: String) {
-            if (!Settings.canDrawOverlays(ctx)) return
-            val i = Intent(ctx, MayaOverlayService::class.java).apply {
-                action = ACTION_CURSOR
-                putExtra("x", x); putExtra("y", y); putExtra("label", label)
+            activeService?.let { svc ->
+                svc.postUi { svc.glideCursorTo(x, y, true) }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
         }
 
         fun showCursorSwipe(ctx: Context, x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 320L, label: String = "SWIPE") {
-            if (!Settings.canDrawOverlays(ctx)) return
-            val i = Intent(ctx, MayaOverlayService::class.java).apply {
-                action = ACTION_CURSOR_SWIPE
-                putExtra("x1", x1); putExtra("y1", y1)
-                putExtra("x2", x2); putExtra("y2", y2)
-                putExtra("dur", durationMs); putExtra("label", label)
+            activeService?.let { svc ->
+                svc.postUi { svc.dragCursorPath(x1, y1, x2, y2, durationMs.coerceIn(140L, 900L)) }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
         }
 
         fun updateShield(ctx: Context, blocked: Boolean) {
-            if (!isRunning || !Settings.canDrawOverlays(ctx)) return
-            ctx.startService(Intent(ctx, MayaOverlayService::class.java).setAction(ACTION_SHIELD).putExtra("blocked", blocked))
+            activeService?.let { svc ->
+                svc.postUi {
+                    svc.shieldOn = blocked
+                    svc.refreshOrbVisuals()
+                }
+            }
         }
 
         fun updateSubtitle(ctx: Context, text: String) {
-            if (!isRunning || !Settings.canDrawOverlays(ctx)) return
-            ctx.startService(Intent(ctx, MayaOverlayService::class.java).setAction(ACTION_SUBTITLE).putExtra("text", text))
+            activeService?.let { svc ->
+                svc.postUi {
+                    val txt = text.trim()
+                    svc.subtitleBox?.text = txt
+                    svc.subtitleBox?.visibility = if (svc.subtitlesEnabled && txt.isNotEmpty() && !appInForeground) View.VISIBLE else View.GONE
+                }
+            }
         }
 
         fun setCursorVisible(ctx: Context, visible: Boolean) {
-            if (!isRunning || !Settings.canDrawOverlays(ctx)) return
-            ctx.startService(Intent(ctx, MayaOverlayService::class.java).setAction(ACTION_CURSOR_VISIBLE).putExtra("visible", visible))
+            activeService?.let { svc ->
+                svc.postUi {
+                    svc.cursorEnabled = visible
+                    svc.applyForegroundVisibility()
+                }
+            }
         }
 
         fun setSubtitlesVisible(ctx: Context, visible: Boolean) {
-            if (!isRunning || !Settings.canDrawOverlays(ctx)) return
-            ctx.startService(Intent(ctx, MayaOverlayService::class.java).setAction(ACTION_SUB_VISIBLE).putExtra("visible", visible))
+            activeService?.let { svc ->
+                svc.postUi {
+                    svc.subtitlesEnabled = visible
+                    svc.subtitleBox?.visibility = if (visible && !svc.subtitleBox?.text.isNullOrBlank() && !appInForeground) View.VISIBLE else View.GONE
+                }
+            }
         }
 
-        fun setAccentColor(ctx: Context, hex: String) {
-            currentAccentHex = hex
+        fun setAccentColor(ctx: Context, hexOrMode: String) {
+            val clean = hexOrMode.trim()
+            val rainbow = clean.equals("rainbow", true) || clean.equals("multicolor", true)
+            isRainbowMode = rainbow
+            if (!rainbow) currentAccentHex = clean
             try {
                 ctx.getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
-                    .edit().putString("accent_hex", hex).apply()
+                    .edit()
+                    .putString("accent_hex", if (rainbow) "rainbow" else clean)
+                    .apply()
             } catch (_: Throwable) {}
-            if (!isRunning || !Settings.canDrawOverlays(ctx)) return
-            ctx.startService(Intent(ctx, MayaOverlayService::class.java).setAction(ACTION_COLOR).putExtra("hex", hex))
+            activeService?.let { svc ->
+                svc.postUi {
+                    svc.rainbowMode = rainbow
+                    if (!rainbow) {
+                        try { svc.accentColor = Color.parseColor(clean) } catch (_: Throwable) {}
+                    }
+                    svc.refreshOrbVisuals()
+                }
+            }
         }
 
         fun showBoxes(ctx: Context, boxesJson: String) {
-            if (!Settings.canDrawOverlays(ctx)) return
-            val i = Intent(ctx, MayaOverlayService::class.java).setAction(ACTION_BOXES).putExtra("boxes", boxesJson)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+            activeService?.let { svc ->
+                svc.postUi { svc.showBoundingBoxes(boxesJson) }
+            }
         }
 
         fun showApprovalCard(ctx: Context, reqId: String, title: String, detail: String) {
-            if (!Settings.canDrawOverlays(ctx)) return
-            val i = Intent(ctx, MayaOverlayService::class.java).apply {
-                action = ACTION_APPROVE
-                putExtra("reqId", reqId); putExtra("title", title); putExtra("detail", detail)
+            activeService?.let { svc ->
+                svc.postUi {
+                    svc.showFloatingWindow()
+                    svc.showApprovalPopup(reqId, title, detail)
+                }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
         }
 
         fun setHudState(ctx: Context, stateName: String) {
-            if (!isRunning || !Settings.canDrawOverlays(ctx)) return
-            ctx.startService(Intent(ctx, MayaOverlayService::class.java).setAction(ACTION_HUD_STATE).putExtra("state", stateName))
+            activeService?.let { svc ->
+                svc.postUi {
+                    svc.hudState = stateName.lowercase()
+                    svc.refreshOrbVisuals()
+                }
+            }
         }
 
         fun showSmartChip(ctx: Context, preview: String, fullText: String) {
-            if (!Settings.canDrawOverlays(ctx)) return
-            val i = Intent(ctx, MayaOverlayService::class.java).apply {
-                action = ACTION_SMART_CHIP
-                putExtra("preview", preview); putExtra("full", fullText)
+            activeService?.let { svc ->
+                svc.postUi {
+                    svc.showFloatingWindow()
+                    svc.showClipboardChip(preview, fullText)
+                }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
         }
 
         fun setPausedState(ctx: Context, paused: Boolean) {
             isPaused = paused
-            if (!isRunning || !Settings.canDrawOverlays(ctx)) return
-            ctx.startService(Intent(ctx, MayaOverlayService::class.java).setAction(ACTION_PAUSED).putExtra("paused", paused))
+            activeService?.let { svc ->
+                svc.postUi { svc.refreshOrbVisuals() }
+            }
         }
     }
 
@@ -204,6 +227,7 @@ class MayaOverlayService : Service() {
     private var cursorEnabled: Boolean = true
     private var approvalView: View? = null
     private var accentColor: Int = Color.parseColor("#FF1F3D")
+    private var rainbowMode: Boolean = false
     private var subtitlesEnabled: Boolean = true
     private var shieldOn: Boolean = false
     private var hudState: String = "listen"
@@ -212,16 +236,32 @@ class MayaOverlayService : Service() {
         if (!MayaLiveService.isRunning) stopSelf()
     }
 
+    private fun postUi(block: () -> Unit) {
+        handler.post {
+            try { block() } catch (_: Throwable) {}
+            handler.removeCallbacks(autoOffRunnable)
+            handler.postDelayed(autoOffRunnable, AUTO_OFF_MS)
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        activeService = this
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val savedHex = getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
             .getString("accent_hex", currentAccentHex) ?: "#FF1F3D"
-        currentAccentHex = savedHex
-        try { accentColor = Color.parseColor(savedHex) } catch (_: Throwable) {}
+        if (savedHex.equals("rainbow", true) || savedHex.equals("multicolor", true)) {
+            rainbowMode = true
+            isRainbowMode = true
+        } else {
+            rainbowMode = false
+            isRainbowMode = false
+            currentAccentHex = savedHex
+            try { accentColor = Color.parseColor(savedHex) } catch (_: Throwable) {}
+        }
         val dm = resources.displayMetrics
         cursorX = dm.widthPixels * 0.52f
         cursorY = dm.heightPixels * 0.48f
@@ -230,90 +270,11 @@ class MayaOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_FG_HIDDEN -> {
-                appInForeground = intent.getBooleanExtra("hidden", false)
-                applyForegroundVisibility()
-            }
-            ACTION_HUD_STATE -> {
-                hudState = intent.getStringExtra("state")?.lowercase() ?: "listen"
-                refreshOrbVisuals()
-            }
-            ACTION_SMART_CHIP -> {
-                showFloatingWindow()
-                showClipboardChip(intent.getStringExtra("preview") ?: "Copied", intent.getStringExtra("full") ?: "")
-            }
-            ACTION_SHIELD -> {
-                shieldOn = intent.getBooleanExtra("blocked", false)
-                refreshOrbVisuals()
-            }
-            ACTION_COLOR -> {
-                val hex = intent.getStringExtra("hex") ?: "#FF1F3D"
-                currentAccentHex = hex
-                try { accentColor = Color.parseColor(hex) } catch (_: Throwable) {}
-                refreshOrbVisuals()
-            }
-            ACTION_PAUSED -> {
-                isPaused = intent.getBooleanExtra("paused", false)
-                refreshOrbVisuals()
-            }
-            ACTION_SUB_VISIBLE -> {
-                subtitlesEnabled = intent.getBooleanExtra("visible", true)
-                subtitleBox?.visibility = if (subtitlesEnabled && !subtitleBox?.text.isNullOrBlank()) View.VISIBLE else View.GONE
-            }
-            ACTION_SUBTITLE -> {
-                val txt = intent.getStringExtra("text")?.trim().orEmpty()
-                subtitleBox?.text = txt
-                subtitleBox?.visibility = if (subtitlesEnabled && txt.isNotEmpty() && !appInForeground) View.VISIBLE else View.GONE
-            }
-            ACTION_GUIDE -> {
-                showFloatingWindow()
-                showReticle(
-                    intent.getFloatExtra("x", 540f),
-                    intent.getFloatExtra("y", 960f),
-                    intent.getFloatExtra("r", 86f),
-                    intent.getStringExtra("label") ?: "Tap here",
-                    4500L
-                )
-            }
-            ACTION_BOXES -> {
-                showBoundingBoxes(intent.getStringExtra("boxes") ?: "[]")
-            }
-            ACTION_APPROVE -> {
-                showFloatingWindow()
-                showApprovalPopup(
-                    intent.getStringExtra("reqId") ?: "req",
-                    intent.getStringExtra("title") ?: "Confirm Action",
-                    intent.getStringExtra("detail") ?: ""
-                )
-            }
-            ACTION_CURSOR_VISIBLE -> {
-                cursorEnabled = intent.getBooleanExtra("visible", true)
-                applyForegroundVisibility()
-            }
-            ACTION_CURSOR -> {
-                ensurePcCursor()
-                glideCursorTo(
-                    intent.getFloatExtra("x", cursorX),
-                    intent.getFloatExtra("y", cursorY),
-                    true
-                )
-            }
-            ACTION_CURSOR_SWIPE -> {
-                ensurePcCursor()
-                val x1 = intent.getFloatExtra("x1", cursorX)
-                val y1 = intent.getFloatExtra("y1", cursorY)
-                val x2 = intent.getFloatExtra("x2", cursorX)
-                val y2 = intent.getFloatExtra("y2", cursorY)
-                val dur = intent.getLongExtra("dur", 320L).coerceIn(140L, 900L)
-                dragCursorPath(x1, y1, x2, y2, dur)
-            }
-            else -> showFloatingWindow()
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
         }
+        showFloatingWindow()
         handler.removeCallbacks(autoOffRunnable)
         handler.postDelayed(autoOffRunnable, AUTO_OFF_MS)
         return START_STICKY
@@ -333,13 +294,19 @@ class MayaOverlayService : Service() {
 
     private fun refreshOrbVisuals() {
         val c = effectiveColor()
-        ringView?.setVisualState(c, isPaused, hudState)
-        cursorView?.setCursorColor(c)
+        ringView?.setVisualState(c, isPaused, hudState, rainbowMode && !shieldOn && !isPaused)
+        if (!rainbowMode) {
+            cursorView?.setCursorColor(c)
+        }
+        val borderColor = if (isObsidianBlack(c)) Color.parseColor("#94A3B8") else c
         (subtitleBox?.background as? GradientDrawable)?.setStroke(
             2,
-            Color.argb(95, Color.red(c), Color.green(c), Color.blue(c))
+            Color.argb(105, Color.red(borderColor), Color.green(borderColor), Color.blue(borderColor))
         )
     }
+
+    private fun isObsidianBlack(c: Int): Boolean =
+        Color.red(c) < 35 && Color.green(c) < 35 && Color.blue(c) < 40
 
     private fun showFloatingWindow() {
         if (rootWrap != null || !Settings.canDrawOverlays(this)) {
@@ -349,6 +316,7 @@ class MayaOverlayService : Service() {
 
         val density = resources.displayMetrics.density
         val ringSizePx = (108 * density).toInt()
+        val fixedContainerW = (resources.displayMetrics.widthPixels * 0.80f).toInt()
 
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -356,30 +324,39 @@ class MayaOverlayService : Service() {
             setBackgroundColor(Color.TRANSPARENT)
         }
 
-        val orb = OpticalRingOverlayView(this, effectiveColor()).apply {
-            layoutParams = LinearLayout.LayoutParams(ringSizePx, ringSizePx)
+        val orb = OpticalRingOverlayView(this, effectiveColor()) { liveColor ->
+            if (rainbowMode && !shieldOn && !isPaused) {
+                cursorView?.setCursorColor(liveColor)
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(ringSizePx, ringSizePx).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
         }
         ringView = orb
 
-        // Compact 2-line floating subtitle card directly below the optical ring
         val sub = TextView(this).apply {
-            maxLines = 2
+            maxLines = 3
             ellipsize = TextUtils.TruncateAt.END
             textSize = 11.5f
             gravity = Gravity.CENTER
+            setLineSpacing(2f, 1.05f)
             setTextColor(Color.parseColor("#F5F7FA"))
-            setPadding((14 * density).toInt(), (7 * density).toInt(), (14 * density).toInt(), (7 * density).toInt())
-            maxWidth = (resources.displayMetrics.widthPixels * 0.70f).toInt()
+            setPadding((14 * density).toInt(), (8 * density).toInt(), (14 * density).toInt(), (8 * density).toInt())
+            maxWidth = (fixedContainerW - (12 * density).toInt())
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = (2 * density).toInt() }
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = (2 * density).toInt()
+            }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 18 * density
-                setColor(Color.parseColor("#CC0A0B10"))
-                setStroke(2, Color.argb(95, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+                setColor(Color.parseColor("#D40A0B10"))
+                setStroke(2, Color.argb(105, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
             }
         }
         subtitleBox = sub
@@ -388,7 +365,7 @@ class MayaOverlayService : Service() {
         outer.addView(sub)
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            fixedContainerW,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
@@ -398,7 +375,6 @@ class MayaOverlayService : Service() {
             y = (34 * density).toInt()
         }
 
-        // Drag anywhere, single-tap = pause/resume, double-tap = open Maya app, long-press = close
         var initX = 0; var initY = 0
         var downX = 0f; var downY = 0f
         var moved = false
@@ -408,6 +384,7 @@ class MayaOverlayService : Service() {
             if (!moved) {
                 longPressed = true
                 userHidOverlay = true
+                MayaLiveService.stop(this@MayaOverlayService)
                 stopSelf()
             }
         }
@@ -451,7 +428,7 @@ class MayaOverlayService : Service() {
                                     isPaused = !isPaused
                                     refreshOrbVisuals()
                                     onTogglePauseFromOverlay?.invoke(isPaused)
-                                    MayaLiveService.setPaused(isPaused)
+                                    MayaLiveService.updatePaused(isPaused)
                                 }
                             }, 330L)
                         }
@@ -465,13 +442,11 @@ class MayaOverlayService : Service() {
         try {
             wm.addView(outer, params)
             rootWrap = outer
-            refreshOrbVisuals()
             ensurePcCursor()
+            refreshOrbVisuals()
             applyForegroundVisibility()
         } catch (_: Throwable) {}
     }
-
-    // --- Tiny 48dp x 48dp Color-Synced PC Arrow Cursor (ZERO ColorOS full-screen warning!) ---
 
     private fun ensurePcCursor() {
         if (cursorView != null || !Settings.canDrawOverlays(this)) return
@@ -520,7 +495,7 @@ class MayaOverlayService : Service() {
         val sx = cursorX
         val sy = cursorY
         cursorAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 240L
+            duration = 230L
             interpolator = DecelerateInterpolator()
             addUpdateListener { a ->
                 val f = a.animatedValue as Float
@@ -544,8 +519,8 @@ class MayaOverlayService : Service() {
         cursorAnim?.cancel()
         val sx = cursorX
         val sy = cursorY
-        val total = 150L + dragDurationMs
-        val split = 150f / total.toFloat()
+        val total = 140L + dragDurationMs
+        val split = 140f / total.toFloat()
         cursorAnim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = total
             interpolator = LinearInterpolator()
@@ -619,19 +594,13 @@ class MayaOverlayService : Service() {
         }
         val mkBtn: (String, String) -> TextView = { label, act ->
             TextView(this).apply {
-                text = label
-                textSize = 10.5f
-                setTextColor(Color.WHITE)
-                setPadding(16, 8, 16, 8)
+                text = label; textSize = 10.5f; setTextColor(Color.WHITE); setPadding(16, 8, 16, 8)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { rightMargin = 8 }
                 background = GradientDrawable().apply { cornerRadius = 999f; setColor(Color.parseColor("#2AFFFFFF")) }
-                setOnClickListener {
-                    removeApproval()
-                    onSmartChipAction?.invoke(act, fullText)
-                }
+                setOnClickListener { removeApproval(); onSmartChipAction?.invoke(act, fullText) }
             }
         }
         row.addView(mkBtn("Summarize", "summarize"))
@@ -709,6 +678,7 @@ class MayaOverlayService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        activeService = null
         cursorAnim?.cancel()
         ringView?.stopAnim()
         handler.removeCallbacksAndMessages(null)
@@ -738,37 +708,45 @@ class MayaOverlayService : Service() {
         }
         return builder
             .setContentTitle("Maya Optical Ring Active")
-            .setContentText("Tap ring to pause/resume, double-tap to open, long-press to hide.")
+            .setContentText("Tap to pause, double-tap to open, long-press to close.")
             .setSmallIcon(R.drawable.ic_tile_maya)
             .setOngoing(true)
             .build()
     }
 
     /**
-     * Pure circular glowing Itachi Optical Core Ring matching the in-app floating core 1:1.
-     * Supports any dynamic accent color (red, blue, cyan, purple, gold, green, pink, white).
+     * Dual-stage Optical Core Ring:
+     * - Idle/Listening: Iconic 3-Tomoe Sharingan rotating smoothly
+     * - Thinking/Acting/Speaking: Evolves into glowing 3-Blade Mangekyo burst!
+     * - Supports Obsidian Black (silver-white luminous rim) + Multicolor Rainbow spectrum!
      */
-    private class OpticalRingOverlayView(ctx: Context, initialColor: Int) : View(ctx) {
+    private class OpticalRingOverlayView(
+        ctx: Context,
+        initialColor: Int,
+        private val onLiveColorTick: (Int) -> Unit
+    ) : View(ctx) {
         private var ringColor = initialColor
         private var paused = false
         private var state = "listen"
+        private var rainbow = false
         private var angle = 0f
         private var pulse = 0f
+        private val hsv = floatArrayOf(0f, 0.90f, 1.0f)
 
         private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val blackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FF050508")
-            style = Paint.Style.FILL
+            color = Color.parseColor("#FF050508"); style = Paint.Style.FILL
         }
         private val irisPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val outerArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
+            style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
         }
         private val innerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val bladePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FF060609")
-            style = Paint.Style.FILL
+            color = Color.parseColor("#FF060609"); style = Paint.Style.FILL
+        }
+        private val connectRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FF060609"); style = Paint.Style.STROKE
         }
         private val pupilStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val arcRect = RectF()
@@ -781,22 +759,25 @@ class MayaOverlayService : Service() {
             addUpdateListener {
                 angle = it.animatedValue as Float
                 pulse = (sin(Math.toRadians((angle * 3.0))) * 0.5 + 0.5).toFloat()
+                if (rainbow) {
+                    hsv[0] = angle
+                    onLiveColorTick(Color.HSVToColor(hsv))
+                }
                 invalidate()
             }
             start()
         }
 
-        fun setVisualState(color: Int, isPaused: Boolean, hudState: String) {
+        fun setVisualState(color: Int, isPaused: Boolean, hudState: String, isRainbow: Boolean) {
             ringColor = color
             paused = isPaused
             state = hudState
+            rainbow = isRainbow
             alpha = if (paused) 0.55f else 1.0f
             invalidate()
         }
 
-        fun stopAnim() {
-            animator.cancel()
-        }
+        fun stopAnim() { animator.cancel() }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -804,12 +785,20 @@ class MayaOverlayService : Service() {
             val cy = height * 0.5f
             val maxR = minOf(cx, cy)
             val coreR = maxR * 0.50f
-            val r = Color.red(ringColor)
-            val g = Color.green(ringColor)
-            val b = Color.blue(ringColor)
 
-            // 1. Soft radial background glow matching in-app red/color aura
-            val glowAlpha = if (paused) 40 else (115 + (pulse * 45).toInt())
+            val activeCol = if (rainbow) {
+                hsv[0] = angle
+                Color.HSVToColor(hsv)
+            } else ringColor
+
+            val isStealthBlack = !rainbow && Color.red(activeCol) < 35 && Color.green(activeCol) < 35 && Color.blue(activeCol) < 40
+            val rimCol = if (isStealthBlack) Color.parseColor("#E2E8F0") else activeCol
+            val r = Color.red(rimCol)
+            val g = Color.green(rimCol)
+            val b = Color.blue(rimCol)
+
+            // 1. Soft radial background glow
+            val glowAlpha = if (paused) 40 else (110 + (pulse * 45).toInt())
             auraPaint.shader = RadialGradient(
                 cx, cy, maxR,
                 intArrayOf(
@@ -822,12 +811,10 @@ class MayaOverlayService : Service() {
             )
             canvas.drawCircle(cx, cy, maxR, auraPaint)
 
-            // 2. Rotating thin segmented outer orbital rings
-            val speedMult = when (state) {
-                "act" -> 2.4f
-                "think" -> 1.8f
-                else -> 1.0f
-            }
+            // 2. Counter-rotating orbital rings
+            val isMangekyo = (state == "act" || state == "think" || state == "speak")
+            val speedMult = if (isMangekyo) 2.2f else 1.0f
+
             outerArcPaint.color = Color.argb(215, r, g, b)
             outerArcPaint.strokeWidth = maxR * 0.032f
             outerArcPaint.pathEffect = DashPathEffect(floatArrayOf(maxR * 0.55f, maxR * 0.25f), 0f)
@@ -848,57 +835,74 @@ class MayaOverlayService : Service() {
             canvas.drawOval(arcRect, outerArcPaint)
             canvas.restore()
 
-            // 3. Pure obsidian core disc + glowing colored iris
+            // 3. Iris disc (Stealth Obsidian Black uses silver-lit charcoal core)
             canvas.drawCircle(cx, cy, coreR, blackPaint)
+            val ir = if (isStealthBlack) 38 else Color.red(activeCol)
+            val ig = if (isStealthBlack) 42 else Color.green(activeCol)
+            val ib = if (isStealthBlack) 52 else Color.blue(activeCol)
             irisPaint.shader = RadialGradient(
                 cx, cy, coreR * 0.88f,
                 intArrayOf(
-                    Color.argb(255, minOf(255, r + 35), minOf(255, g + 25), minOf(255, b + 25)),
-                    Color.argb(245, r, g, b),
-                    Color.argb(255, (r * 0.35f).toInt(), (g * 0.35f).toInt(), (b * 0.35f).toInt())
+                    Color.argb(255, minOf(255, ir + 38), minOf(255, ig + 32), minOf(255, ib + 38)),
+                    Color.argb(245, ir, ig, ib),
+                    Color.argb(255, (ir * 0.30f).toInt(), (ig * 0.30f).toInt(), (ib * 0.30f).toInt())
                 ),
                 floatArrayOf(0.15f, 0.72f, 1f),
                 Shader.TileMode.CLAMP
             )
             canvas.drawCircle(cx, cy, coreR * 0.86f, irisPaint)
 
-            // Crisp outer border ring
             innerRingPaint.color = Color.argb(235, r, g, b)
             innerRingPaint.strokeWidth = coreR * 0.09f
             canvas.drawCircle(cx, cy, coreR * 0.96f, innerRingPaint)
 
-            // 4. Rotating 3-blade Itachi Mangekyo optical core
+            // 4. Dual-Stage Optical Core: 3-Tomoe Sharingan (calm) <-> 3-Blade Mangekyo (active burst)
             canvas.save()
-            canvas.rotate(angle * 0.65f * speedMult, cx, cy)
-            for (k in 0 until 3) {
-                canvas.save()
-                canvas.rotate(k * 120f, cx, cy)
-                bladePath.reset()
-                val br = coreR * 0.84f
-                bladePath.moveTo(cx, cy - coreR * 0.20f)
-                bladePath.cubicTo(
-                    cx + br * 0.42f, cy - br * 0.42f,
-                    cx + br * 0.28f, cy - br * 0.92f,
-                    cx - br * 0.04f, cy - br * 0.98f
-                )
-                bladePath.cubicTo(
-                    cx - br * 0.16f, cy - br * 0.66f,
-                    cx - br * 0.12f, cy - br * 0.30f,
-                    cx, cy - coreR * 0.20f
-                )
-                bladePath.close()
-                canvas.drawPath(bladePath, bladePaint)
-                canvas.restore()
+            canvas.rotate(angle * (if (isMangekyo) 1.35f else 0.55f), cx, cy)
+            if (isMangekyo) {
+                for (k in 0 until 3) {
+                    canvas.save()
+                    canvas.rotate(k * 120f, cx, cy)
+                    bladePath.reset()
+                    val br = coreR * 0.84f
+                    bladePath.moveTo(cx, cy - coreR * 0.20f)
+                    bladePath.cubicTo(
+                        cx + br * 0.42f, cy - br * 0.42f,
+                        cx + br * 0.28f, cy - br * 0.92f,
+                        cx - br * 0.04f, cy - br * 0.98f
+                    )
+                    bladePath.cubicTo(
+                        cx - br * 0.16f, cy - br * 0.66f,
+                        cx - br * 0.12f, cy - br * 0.30f,
+                        cx, cy - coreR * 0.20f
+                    )
+                    bladePath.close()
+                    canvas.drawPath(bladePath, bladePaint)
+                    canvas.restore()
+                }
+                connectRing.strokeWidth = coreR * 0.13f
+                canvas.drawCircle(cx, cy, coreR * 0.38f, connectRing)
+            } else {
+                // Classic 3-Tomoe Sharingan
+                connectRing.strokeWidth = coreR * 0.065f
+                val tomoeR = coreR * 0.54f
+                canvas.drawCircle(cx, cy, tomoeR, connectRing)
+                for (k in 0 until 3) {
+                    canvas.save()
+                    canvas.rotate(k * 120f, cx, cy)
+                    val tx = cx
+                    val ty = cy - tomoeR
+                    canvas.drawCircle(tx, ty, coreR * 0.12f, bladePaint)
+                    bladePath.reset()
+                    bladePath.moveTo(tx + coreR * 0.09f, ty - coreR * 0.04f)
+                    bladePath.quadTo(tx + coreR * 0.24f, ty + coreR * 0.04f, tx + coreR * 0.14f, ty + coreR * 0.19f)
+                    bladePath.quadTo(tx + coreR * 0.10f, ty + coreR * 0.08f, tx + coreR * 0.02f, ty + coreR * 0.06f)
+                    bladePath.close()
+                    canvas.drawPath(bladePath, bladePaint)
+                    canvas.restore()
+                }
             }
-            // Inner black ring connecting the 3 blades
-            val connectRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#FF060609")
-                style = Paint.Style.STROKE
-                strokeWidth = coreR * 0.13f
-            }
-            canvas.drawCircle(cx, cy, coreR * 0.38f, connectRing)
-
-            // Center glowing pupil
+            // Center pupil
             canvas.drawCircle(cx, cy, coreR * 0.19f, blackPaint)
             pupilStroke.color = Color.argb(255, minOf(255, r + 55), minOf(255, g + 45), minOf(255, b + 45))
             pupilStroke.strokeWidth = coreR * 0.07f
@@ -908,39 +912,29 @@ class MayaOverlayService : Service() {
     }
 
     /**
-     * Tiny 48dp x 48dp laptop/PC arrow cursor dynamically colored to match Maya's ring color!
+     * Tiny 48dp x 48dp PC arrow cursor dynamically colored to match Maya's ring color (including Black & Rainbow!).
      */
     private class PcArrowCursorView(ctx: Context, initialColor: Int) : View(ctx) {
-        private var cursorColor = initialColor
         private var clickProgress = 0f
 
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = initialColor
-            style = Paint.Style.FILL
+            color = initialColor; style = Paint.Style.FILL
         }
         private val outerOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#EE000000")
-            style = Paint.Style.STROKE
-            strokeWidth = 4.2f
-            strokeJoin = Paint.Join.ROUND
+            color = Color.parseColor("#EE000000"); style = Paint.Style.STROKE; strokeWidth = 4.2f; strokeJoin = Paint.Join.ROUND
         }
         private val innerOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#DDFFFFFF")
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f
-            strokeJoin = Paint.Join.ROUND
+            color = Color.parseColor("#EEFFFFFF"); style = Paint.Style.STROKE; strokeWidth = 1.8f; strokeJoin = Paint.Join.ROUND
         }
         private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = initialColor
-            style = Paint.Style.STROKE
-            strokeWidth = 3.6f
+            color = initialColor; style = Paint.Style.STROKE; strokeWidth = 3.6f
         }
         private val arrowPath = Path()
 
         fun setCursorColor(color: Int) {
-            cursorColor = color
             fillPaint.color = color
-            ripplePaint.color = color
+            val isBlack = Color.red(color) < 35 && Color.green(color) < 35 && Color.blue(color) < 40
+            ripplePaint.color = if (isBlack) Color.parseColor("#E2E8F0") else color
             invalidate()
         }
 
@@ -961,7 +955,6 @@ class MayaOverlayService : Service() {
                 canvas.drawCircle(tipX, tipY, r, ripplePaint)
             }
 
-            // Slight crisp press scale when clicking
             val scale = if (clickProgress > 0.02f && clickProgress < 0.65f) 0.88f else 1.0f
             val s = d * 0.88f * scale
             arrowPath.reset()
@@ -988,12 +981,9 @@ class MayaOverlayService : Service() {
         private val label: String,
         private val colorInt: Int
     ) : View(ctx) {
-        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = colorInt; style = Paint.Style.STROKE; strokeWidth = 6f
-        }
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colorInt; style = Paint.Style.STROKE; strokeWidth = 6f }
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(60, Color.red(colorInt), Color.green(colorInt), Color.blue(colorInt))
-            style = Paint.Style.FILL
+            color = Color.argb(60, Color.red(colorInt), Color.green(colorInt), Color.blue(colorInt)); style = Paint.Style.FILL
         }
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
         private val textBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E60B0B12"); style = Paint.Style.FILL }

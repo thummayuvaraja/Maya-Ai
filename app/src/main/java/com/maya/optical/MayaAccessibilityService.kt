@@ -36,26 +36,28 @@ class MayaAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val evType = event?.eventType ?: 0
-        if (evType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
-            onUserPhysicalTouch?.invoke()
-        }
-        if (recordingDemo && evType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
-            val src = event?.source
-            val lbl = (src?.text?.toString() ?: src?.contentDescription?.toString() ?: "").trim()
-            if (lbl.isNotEmpty() && !MayaBlocklist.isBlocked(event?.packageName?.toString())) {
-                demoSteps.add(JSONObject().put("action", "tap_text").put("arg", lbl.take(40)).put("wait_ms", 1000))
+        try {
+            val evType = event?.eventType ?: 0
+            if (evType == AccessibilityEvent.TYPE_TOUCH_INTERACTION_START) {
+                onUserPhysicalTouch?.invoke()
             }
-        }
-        val pkg = event?.packageName?.toString() ?: return
-        if (pkg == packageName) return
-        activePackage = pkg
-        val nowBlocked = MayaBlocklist.isBlocked(pkg)
-        if (nowBlocked != blockedActive) {
-            blockedActive = nowBlocked
-            MayaOverlayService.updateShield(this, nowBlocked)
-            if (nowBlocked) MayaSfx.playShieldAlert()
-        }
+            if (recordingDemo && evType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+                val src = event?.source
+                val lbl = (src?.text?.toString() ?: src?.contentDescription?.toString() ?: "").trim()
+                if (lbl.isNotEmpty() && !MayaBlocklist.isBlocked(event?.packageName?.toString())) {
+                    demoSteps.add(JSONObject().put("action", "tap_text").put("arg", lbl.take(40)).put("wait_ms", 1000))
+                }
+            }
+            val pkg = event?.packageName?.toString() ?: return
+            if (pkg == packageName) return
+            activePackage = pkg
+            val nowBlocked = MayaBlocklist.isBlocked(pkg)
+            if (nowBlocked != blockedActive) {
+                blockedActive = nowBlocked
+                MayaOverlayService.updateShield(this, nowBlocked)
+                if (nowBlocked) MayaSfx.playShieldAlert()
+            }
+        } catch (_: Throwable) {}
     }
 
     override fun onInterrupt() {}
@@ -67,7 +69,30 @@ class MayaAccessibilityService : AccessibilityService() {
         return p.isEmpty() || p.contains("launcher") || p.contains("trebuchet") || p.contains("systemui")
     }
 
-    fun readScreenTree(maxNodes: Int = 90): JSONObject {
+    /**
+     * Returns all visible interactive window roots (multi-window, split-screen, popups, notification shade),
+     * excluding Maya's own overlay so Maya sees every open window cleanly.
+     */
+    private fun getAllInteractiveRoots(): List<AccessibilityNodeInfo> {
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        try {
+            val active = rootInActiveWindow
+            if (active != null && active.packageName?.toString() != packageName) {
+                roots.add(active)
+            }
+            for (w in windows.orEmpty()) {
+                val r = w.root ?: continue
+                val pkg = r.packageName?.toString().orEmpty()
+                if (pkg == packageName || MayaBlocklist.isBlocked(pkg)) continue
+                if (roots.none { it == r }) roots.add(r)
+            }
+        } catch (_: Throwable) {
+            rootInActiveWindow?.let { if (roots.isEmpty()) roots.add(it) }
+        }
+        return roots
+    }
+
+    fun readScreenTree(maxNodes: Int = 95): JSONObject {
         val out = JSONObject()
         out.put("package", activePackage)
         if (!ensureSafe()) {
@@ -75,7 +100,8 @@ class MayaAccessibilityService : AccessibilityService() {
             out.put("reason", "Privacy Shield paused on banking/UPI/password app.")
             return out
         }
-        val root = rootInActiveWindow ?: return out.put("error", "No active window")
+        val roots = getAllInteractiveRoots()
+        if (roots.isEmpty()) return out.put("error", "No active window")
         val nodes = JSONArray()
         fun walk(node: AccessibilityNodeInfo?) {
             if (node == null || nodes.length() >= maxNodes) return
@@ -101,7 +127,7 @@ class MayaAccessibilityService : AccessibilityService() {
             }
             for (i in 0 until node.childCount) walk(node.getChild(i))
         }
-        walk(root)
+        for (r in roots) walk(r)
         out.put("blocked", false)
         out.put("nodes", nodes)
         return out
@@ -172,7 +198,8 @@ class MayaAccessibilityService : AccessibilityService() {
     fun tapByText(query: String): Boolean {
         if (!ensureSafe() || query.isBlank()) return false
         val q = query.trim().lowercase()
-        val root = rootInActiveWindow ?: return false
+        val roots = getAllInteractiveRoots()
+        if (roots.isEmpty()) return false
         var exactNode: AccessibilityNodeInfo? = null
         var partialNode: AccessibilityNodeInfo? = null
 
@@ -197,7 +224,7 @@ class MayaAccessibilityService : AccessibilityService() {
             }
             for (i in 0 until n.childCount) search(n.getChild(i))
         }
-        search(root)
+        for (r in roots) { search(r); if (exactNode != null) break }
         val hit = exactNode ?: partialNode ?: return false
         return clickNodeWithCursor(hit, query.uppercase().take(12))
     }
@@ -273,10 +300,24 @@ class MayaAccessibilityService : AccessibilityService() {
         )
 
         fun collectSubtreeText(node: AccessibilityNodeInfo?, sb: StringBuilder, depth: Int = 0) {
-            if (node == null || depth > 5 || sb.length > 500) return
+            if (node == null || depth > 6 || sb.length > 700) return
             node.text?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(" ") }
             node.contentDescription?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(" ") }
             for (i in 0 until node.childCount) collectSubtreeText(node.getChild(i), sb, depth + 1)
+        }
+
+        fun hasAdAncestor(node: AccessibilityNodeInfo?): Boolean {
+            var cur = node?.parent
+            var hops = 0
+            while (cur != null && hops < 3) {
+                val psb = StringBuilder()
+                collectSubtreeText(cur, psb, 3)
+                val pblob = psb.toString().lowercase()
+                if (adWords.any { pblob.contains(it) }) return true
+                cur = cur.parent
+                hops++
+            }
+            return false
         }
 
         val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Int>>()
@@ -289,15 +330,17 @@ class MayaAccessibilityService : AccessibilityService() {
                     val sb = StringBuilder()
                     collectSubtreeText(n, sb)
                     val blob = sb.toString().lowercase()
-                    val isAd = adWords.any { blob.contains(it) }
-                    if (!isAd && blob.length > 6) {
+                    val isAd = adWords.any { blob.contains(it) } || hasAdAncestor(n)
+                    if (!isAd && blob.length > 8) {
                         var score = 10
                         for (w in queryWords) {
-                            if (blob.contains(w)) score += 25
+                            if (blob.contains(w)) score += 45
                         }
-                        if (blob.contains("minute") || blob.contains("second") || blob.contains("views") || blob.contains("crore") || blob.contains("lakh") || blob.contains("ago")) {
-                            score += 15
+                        if (blob.contains("minute") || blob.contains("second") || blob.contains("views") || blob.contains("crore") || blob.contains("lakh") || blob.contains("ago") || blob.contains("lyrics") || blob.contains("official")) {
+                            score += 20
                         }
+                        // Slight preference for real video cards lower than top banner slot
+                        if (r.top > dm.heightPixels * 0.36f) score += 5
                         candidates.add(Pair(n, score))
                     }
                 }
@@ -369,14 +412,36 @@ class MayaAccessibilityService : AccessibilityService() {
         }
         val typed = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         if (typed && submit) {
-            try { Thread.sleep(160) } catch (_: Throwable) {}
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val imeOk = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-                if (!imeOk) {
-                    tapByText("Search") || tapByText("Send") || tapByText("Post") || tapByText("Go")
+            try { Thread.sleep(200) } catch (_: Throwable) {}
+            var sent = false
+            // First try explicit Post/Send/Search button right next to EditText (Instagram blue arrow, WhatsApp Send!)
+            val rootNow = rootInActiveWindow
+            if (rootNow != null && rect.width() > 4) {
+                var adjacentBtn: AccessibilityNodeInfo? = null
+                fun findRightBtn(n: AccessibilityNodeInfo?) {
+                    if (n == null || adjacentBtn != null) return
+                    if (n.isVisibleToUser && n.isClickable && !n.isEditable) {
+                        val nr = Rect()
+                        n.getBoundsInScreen(nr)
+                        val sameRow = kotlin.math.abs(nr.centerY() - rect.centerY()) < 110
+                        val toRight = nr.centerX() > rect.right - 30
+                        if (sameRow && toRight && nr.width() in 36..260 && nr.height() in 36..220) {
+                            adjacentBtn = n
+                            return
+                        }
+                    }
+                    for (i in 0 until n.childCount) findRightBtn(n.getChild(i))
                 }
-            } else {
-                tapByText("Search") || tapByText("Send") || tapByText("Post")
+                findRightBtn(rootNow)
+                if (adjacentBtn != null) {
+                    sent = clickNodeWithCursor(adjacentBtn!!, "POST")
+                }
+            }
+            if (!sent) {
+                sent = tapByText("Post comment") || tapByText("Post") || tapByText("Send") || tapByText("Search") || tapByText("Go")
+            }
+            if (!sent && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
             }
         }
         return typed
@@ -398,7 +463,33 @@ class MayaAccessibilityService : AccessibilityService() {
     }
 
     fun clearNotifications(): Boolean {
-        val keys = listOf("Clear all", "Clear notifications", "Dismiss all", "Close all", "Clear")
+        val keys = listOf(
+            "Clear all", "Clear notifications", "Dismiss all", "Close all",
+            "clear_all", "dismiss_view", "delete_all", "Clear"
+        )
+        for (k in keys) {
+            if (tapByText(k)) return true
+        }
+        return false
+    }
+
+    fun openAndClearNotificationsNow(): Boolean {
+        globalNav("notifications")
+        try { Thread.sleep(780) } catch (_: Throwable) {}
+        val cleared = clearNotifications()
+        if (!cleared) {
+            // ColorOS sometimes puts Clear all at the bottom of the notification list
+            scroll("down")
+            try { Thread.sleep(450) } catch (_: Throwable) {}
+            return clearNotifications()
+        }
+        return true
+    }
+
+    fun closeRecentAppsNow(): Boolean {
+        globalNav("recents")
+        try { Thread.sleep(950) } catch (_: Throwable) {}
+        val keys = listOf("Close all", "Clear all", "Close", "Dismiss all", "clear_all", "btn_clear", "delete_all")
         for (k in keys) {
             if (tapByText(k)) return true
         }
@@ -474,6 +565,12 @@ class MayaAccessibilityService : AccessibilityService() {
             "close_panel" -> {
                 MayaOverlayService.showCursorSwipe(this, w * 0.50f, h * 0.70f, w * 0.50f, h * 0.20f, 240L, "CLOSE")
                 closeSystemPanel()
+            }
+            "split_screen" -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    @Suppress("DEPRECATION")
+                    performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
+                } else false
             }
             "power_dialog" -> performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
             else -> false
@@ -595,16 +692,41 @@ class MayaAccessibilityService : AccessibilityService() {
         return JSONObject().put("ok", true).put("count", arr.length()).put("boxes", arr)
     }
 
-    fun scrollToText(query: String, maxScrolls: Int = 5): JSONObject {
+    fun scrollToText(query: String, maxScrolls: Int = 18, tapWhenFound: Boolean = false): JSONObject {
         if (!ensureSafe()) return JSONObject().put("ok", false).put("blocked", true)
         val q = query.trim().lowercase()
-        for (attempt in 0 until maxScrolls.coerceIn(1, 8)) {
-            val doc = captureVisibleDocumentText().optString("text", "").lowercase()
-            if (doc.contains(q)) {
-                return JSONObject().put("ok", true).put("found", true).put("scrolls", attempt)
+        var lastSig = ""
+        var stuck = 0
+        for (attempt in 0 until maxScrolls.coerceIn(1, 22)) {
+            val root = rootInActiveWindow
+            var foundMatch = false
+            fun checkNode(n: AccessibilityNodeInfo?) {
+                if (n == null || foundMatch) return
+                if (n.isVisibleToUser) {
+                    val t = n.text?.toString()?.lowercase().orEmpty()
+                    val d = n.contentDescription?.toString()?.lowercase().orEmpty()
+                    if (t.contains(q) || d.contains(q)) {
+                        foundMatch = true
+                        return
+                    }
+                }
+                for (i in 0 until n.childCount) checkNode(n.getChild(i))
             }
+            checkNode(root)
+            if (foundMatch) {
+                val tapped = if (tapWhenFound) tapByText(query) else false
+                return JSONObject().put("ok", true).put("found", true).put("scrolls", attempt).put("tapped", tapped)
+            }
+            val sig = getScreenSignature()
+            if (sig.isNotEmpty() && sig == lastSig) {
+                stuck++
+                if (stuck >= 2) break
+            } else {
+                stuck = 0
+            }
+            lastSig = sig
             scroll("down")
-            try { Thread.sleep(520) } catch (_: Throwable) {}
+            try { Thread.sleep(380) } catch (_: Throwable) {}
         }
         return JSONObject().put("ok", false).put("found", false)
     }

@@ -1,4 +1,4 @@
-name: Build Maya Optical v3.1 NATIVE LIVE APK
+name: Build Maya Optical v3.4 POLISHED APK
 
 on:
   push:
@@ -39,8 +39,8 @@ jobs:
         run: |
           VC=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n1)
           VN=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1)
-          echo "code=${VC:-31}" >> $GITHUB_OUTPUT
-          echo "name=${VN:-3.1.0-NATIVE-LIVE}" >> $GITHUB_OUTPUT
+          echo "code=${VC:-34}" >> $GITHUB_OUTPUT
+          echo "name=${VN:-3.4.0-POLISHED}" >> $GITHUB_OUTPUT
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4

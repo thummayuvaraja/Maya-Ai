@@ -938,6 +938,23 @@
       <input id="pitchSlider" type="range" min="0.95" max="1.12" step="0.01" value="1.04" style="flex:1;accent-color:var(--accent);" />
       <span id="pitchVal" style="font-size:11px;color:var(--text);min-width:34px;text-align:right;">1.04x</span>
     </div>
+    <div style="margin-top:12px;">
+      <span class="d-label" style="display:block;margin-bottom:8px;">Ring & Cursor Color</span>
+      <div id="mayaColorSwatches" style="display:flex;flex-wrap:wrap;gap:8px;">
+        <button type="button" class="m-col-dot" data-c="#FF1F3D" title="Red" style="width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,0.35);background:#FF1F3D;cursor:pointer;"></button>
+        <button type="button" class="m-col-dot" data-c="#141418" title="Black" style="width:24px;height:24px;border-radius:50%;border:2px solid #cbd5e1;background:#141418;cursor:pointer;"></button>
+        <button type="button" class="m-col-dot" data-c="rainbow" title="Multicolor" style="width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,0.5);background:conic-gradient(#ff1f3d,#fbbf24,#22c55e,#38e1ff,#3b82f6,#a855f7,#ff1f3d);cursor:pointer;"></button>
+        <button type="button" class="m-col-dot" data-c="#A855F7" title="Purple" style="width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,0.35);background:#A855F7;cursor:pointer;"></button>
+        <button type="button" class="m-col-dot" data-c="#CBD5E1" title="Silver" style="width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,0.5);background:#CBD5E1;cursor:pointer;"></button>
+        <button type="button" class="m-col-dot" data-c="#FBBF24" title="Gold" style="width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,0.35);background:#FBBF24;cursor:pointer;"></button>
+        <button type="button" class="m-col-dot" data-c="#38E1FF" title="Cyan" style="width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,0.35);background:#38E1FF;cursor:pointer;"></button>
+        <button type="button" class="m-col-dot" data-c="#3B82F6" title="Blue" style="width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,0.35);background:#3B82F6;cursor:pointer;"></button>
+        <button type="button" class="m-col-dot" data-c="#22C55E" title="Green" style="width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,0.35);background:#22C55E;cursor:pointer;"></button>
+        <button type="button" class="m-col-dot" data-c="#F472B6" title="Pink" style="width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,0.35);background:#F472B6;cursor:pointer;"></button>
+        <button type="button" class="m-col-dot" data-c="#FB923C" title="Orange" style="width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,0.35);background:#FB923C;cursor:pointer;"></button>
+        <button type="button" class="m-col-dot" data-c="#F8FAFC" title="White" style="width:24px;height:24px;border-radius:50%;border:2px solid rgba(255,255,255,0.5);background:#F8FAFC;cursor:pointer;"></button>
+      </div>
+    </div>
     <button type="button" class="primary-btn" id="btnCheckUpdate" style="margin-top:10px;background:rgba(255,255,255,0.07);color:var(--text);font-size:12px;">Check for App Update</button>
     <button type="button" class="primary-btn" id="btnWakeToggle" style="margin-top:8px;background:rgba(255,255,255,0.07);color:var(--text);font-size:12px;">Hey Maya Wake Word: OFF</button>
   </div>
@@ -1103,7 +1120,10 @@
     green:  { a: "#22c55e", soft: "rgba(34,197,94,0.18)",  glow: "rgba(34,197,94,0.54)",  dark: "#031e10" },
     orange: { a: "#fb923c", soft: "rgba(251,146,60,0.18)", glow: "rgba(251,146,60,0.54)", dark: "#261003" },
     pink:   { a: "#f472b6", soft: "rgba(244,114,182,0.18)",glow: "rgba(244,114,182,0.54)",dark: "#260517" },
-    white:  { a: "#f1f5f9", soft: "rgba(241,245,249,0.15)",glow: "rgba(241,245,249,0.48)",dark: "#0d111a" }
+    white:  { a: "#f8fafc", soft: "rgba(248,250,252,0.16)",glow: "rgba(248,250,252,0.52)",dark: "#0d111a" },
+    black:  { a: "#141418", soft: "rgba(148,163,184,0.18)",glow: "rgba(226,232,240,0.46)",dark: "#050507" },
+    silver: { a: "#cbd5e1", soft: "rgba(203,213,225,0.18)",glow: "rgba(203,213,225,0.56)",dark: "#0f172a" },
+    emerald:{ a: "#10b981", soft: "rgba(16,185,129,0.18)", glow: "rgba(16,185,129,0.56)", dark: "#031e15" }
   };
 
   const state = {
@@ -4259,7 +4279,9 @@ ${body}`); } catch (e) {} } }
       if (!state.apiKey) {
         setTimeout(openKeyModal, 750);
       } else {
-        setTimeout(() => startLiveSession(true), 600);
+        if (typeof showWhisper === "function") {
+          showWhisper("Standby — tap Mic or say 'Hey Maya'", 3600);
+        }
       }
     }, 80);
   });
@@ -4404,16 +4426,18 @@ ${body}`); } catch (e) {} } }
   };
 
   // Sync API key, voice & accent color into Android native SharedPreferences for MayaLiveService
-  function pushNativeLiveConfig() {
+  function pushNativeLiveConfig(includeColor = false) {
     if (!window.MayaNative || !window.MayaNative.syncLiveConfig) return;
-    const acc = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#FF1F3D";
+    const isRb = document.body.classList.contains("theme-rainbow");
+    const acc = includeColor ? (isRb ? "rainbow" : (getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#FF1F3D")) : "";
     const key = (typeof state !== "undefined" && state.apiKey) ? state.apiKey : (localStorage.getItem("maya_key_v2") || "");
     const voice = (typeof state !== "undefined" && state.voice) ? state.voice : "Aoede";
     window.MayaNative.syncLiveConfig(key, voice, acc);
   }
-  pushNativeLiveConfig();
+  pushNativeLiveConfig(false);
   setInterval(() => {
-    pushNativeLiveConfig();
+    // Only sync key/voice & active flag — NEVER overwrite floating ring color on a timer!
+    pushNativeLiveConfig(false);
     if (window.MayaNative && window.MayaNative.setWebLiveActive) {
       const mic = document.getElementById("micBtn");
       const active = !!(mic && mic.classList.contains("active")) || (typeof liveWs !== "undefined" && liveWs && liveWs.readyState === WebSocket.OPEN);
@@ -4421,10 +4445,65 @@ ${body}`); } catch (e) {} } }
     }
   }, 1500);
 
-  // Seamless handoff to native MayaLiveService when leaving app (zero 60s ColorOS freeze!)
+  // Wire Ring & Cursor Color swatches in "=" drawer
+  document.querySelectorAll("#mayaColorSwatches .m-col-dot").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const c = btn.getAttribute("data-c") || "#FF1F3D";
+      if (c === "rainbow") {
+        document.body.classList.add("theme-rainbow");
+        document.documentElement.style.setProperty("--accent", "#ff2d75");
+        document.documentElement.style.setProperty("--accent-soft", "rgba(255,45,117,0.22)");
+        document.documentElement.style.setProperty("--accent-glow", "rgba(255,45,117,0.60)");
+      } else {
+        document.body.classList.remove("theme-rainbow");
+        document.documentElement.style.setProperty("--accent", c);
+        document.documentElement.style.setProperty("--accent-soft", c === "#141418" ? "rgba(148,163,184,0.18)" : (c + "33"));
+        document.documentElement.style.setProperty("--accent-glow", c === "#141418" ? "rgba(226,232,240,0.48)" : (c + "99"));
+      }
+      if (typeof fireShockwave === "function") fireShockwave();
+      if (window.MayaNative && window.MayaNative.setOverlayColor) {
+        window.MayaNative.setOverlayColor(c);
+      }
+    });
+  });
+
+  // Clear ON/OFF status pill next to MAYA wordmark so you always know if Maya is LIVE or STANDBY
+  const wm = document.getElementById("wordmark");
+  let statusBadge = document.getElementById("mayaLiveBadge");
+  if (wm && !statusBadge) {
+    statusBadge = document.createElement("span");
+    statusBadge.id = "mayaLiveBadge";
+    statusBadge.style.cssText = "margin-left:8px;padding:2px 8px;border-radius:999px;font-size:9px;letter-spacing:0.14em;font-weight:700;vertical-align:middle;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.06);color:#9ca3af;";
+    statusBadge.textContent = "STANDBY";
+    wm.appendChild(statusBadge);
+  }
+  setInterval(() => {
+    if (!statusBadge) return;
+    const mic = document.getElementById("micBtn");
+    const active = !!(mic && mic.classList.contains("active")) || (typeof liveWs !== "undefined" && liveWs && liveWs.readyState === WebSocket.OPEN);
+    statusBadge.textContent = active ? "LIVE" : "STANDBY";
+    statusBadge.style.color = active ? "#ffffff" : "#9ca3af";
+    statusBadge.style.borderColor = active ? "var(--accent, #ff1f3d)" : "rgba(255,255,255,0.16)";
+    statusBadge.style.background = active ? "var(--accent-soft, rgba(255,31,61,0.22))" : "rgba(255,255,255,0.06)";
+  }, 500);
+
+  // Guaranteed immediate kill of WebView live socket + mic when handing off to native MayaLiveService (ZERO two voices!)
   window.onNativeHandoffToBg = function() {
     if (typeof stopLiveSession === "function") {
       try { stopLiveSession(); } catch (e) {}
+    }
+    try {
+      if (typeof liveWs !== "undefined" && liveWs) {
+        liveWs.onclose = null;
+        liveWs.onmessage = null;
+        liveWs.close();
+        liveWs = null;
+      }
+    } catch (e) {}
+    const mic = document.getElementById("micBtn");
+    if (mic) mic.classList.remove("active");
+    if (window.MayaNative && window.MayaNative.stopPcmAudio) {
+      window.MayaNative.stopPcmAudio();
     }
   };
 
@@ -4435,12 +4514,19 @@ ${body}`); } catch (e) {} } }
     }
   };
 
-  // Mirror floating ring color changes back into in-app Optical Ring
+  // Mirror floating ring color changes back into in-app Optical Ring (including Black & Multicolor!)
   window.onNativeAccentSync = function(hex) {
-    if (hex && /^#[0-9a-fA-F]{6}$/.test(hex)) {
+    if (!hex) return;
+    if (hex === "rainbow" || hex === "multicolor") {
+      document.body.classList.add("theme-rainbow");
+      document.documentElement.style.setProperty("--accent", "#ff2d75");
+      document.documentElement.style.setProperty("--accent-soft", "rgba(255,45,117,0.22)");
+      document.documentElement.style.setProperty("--accent-glow", "rgba(255,45,117,0.60)");
+    } else if (/^#[0-9a-fA-F]{6}$/.test(hex)) {
+      document.body.classList.remove("theme-rainbow");
       document.documentElement.style.setProperty("--accent", hex);
-      document.documentElement.style.setProperty("--accent-soft", hex + "33");
-      document.documentElement.style.setProperty("--accent-glow", hex + "99");
+      document.documentElement.style.setProperty("--accent-soft", hex.toLowerCase() === "#141418" ? "rgba(148,163,184,0.18)" : (hex + "33"));
+      document.documentElement.style.setProperty("--accent-glow", hex.toLowerCase() === "#141418" ? "rgba(226,232,240,0.48)" : (hex + "99"));
     }
   };
 
