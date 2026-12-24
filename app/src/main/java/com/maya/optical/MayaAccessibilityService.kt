@@ -62,7 +62,12 @@ class MayaAccessibilityService : AccessibilityService() {
 
     fun ensureSafe(): Boolean = !MayaBlocklist.isBlocked(activePackage) && !blockedActive
 
-    fun readScreenTree(maxNodes: Int = 80): JSONObject {
+    fun isHomeScreen(): Boolean {
+        val p = activePackage.lowercase()
+        return p.isEmpty() || p.contains("launcher") || p.contains("trebuchet") || p.contains("systemui")
+    }
+
+    fun readScreenTree(maxNodes: Int = 90): JSONObject {
         val out = JSONObject()
         out.put("package", activePackage)
         if (!ensureSafe()) {
@@ -128,9 +133,9 @@ class MayaAccessibilityService : AccessibilityService() {
         return dispatchGesture(GestureDescription.Builder().addStroke(s1).addStroke(s2).build(), null, null)
     }
 
-    fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 260, label: String = "SCROLL"): Boolean {
+    fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 280, label: String = "SCROLL"): Boolean {
         if (!ensureSafe()) return false
-        MayaOverlayService.showCursor(this, x2, y2, label)
+        MayaOverlayService.showCursorSwipe(this, x1, y1, x2, y2, durationMs, label)
         val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
         val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
@@ -144,11 +149,11 @@ class MayaAccessibilityService : AccessibilityService() {
         val dy = dm.heightPixels * 0.30f
         val dx = dm.widthPixels * 0.32f
         return when (direction.lowercase()) {
-            "down", "next" -> swipe(cx, cy + dy * 0.6f, cx, cy - dy * 0.85f, 260, "SCROLL ↓")
-            "up", "prev" -> swipe(cx, cy - dy * 0.6f, cx, cy + dy * 0.85f, 260, "SCROLL ↑")
-            "left" -> swipe(cx + dx, cy, cx - dx, cy, 240, "SWIPE ←")
-            "right" -> swipe(cx - dx, cy, cx + dx, cy, 240, "SWIPE →")
-            else -> swipe(cx, cy + dy * 0.6f, cx, cy - dy * 0.85f, 260, "SCROLL ↓")
+            "down", "next" -> swipe(cx, cy + dy * 0.6f, cx, cy - dy * 0.85f, 280, "SCROLL ↓")
+            "up", "prev" -> swipe(cx, cy - dy * 0.6f, cx, cy + dy * 0.85f, 280, "SCROLL ↑")
+            "left" -> swipe(cx + dx, cy, cx - dx, cy, 260, "SWIPE ←")
+            "right" -> swipe(cx - dx, cy, cx + dx, cy, 260, "SWIPE →")
+            else -> swipe(cx, cy + dy * 0.6f, cx, cy - dy * 0.85f, 280, "SCROLL ↓")
         }
     }
 
@@ -161,37 +166,47 @@ class MayaAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Upgraded universal matcher: searches visible text, contentDescription (icon labels on IG/YT/ColorOS),
-     * AND viewIdResourceName — then clicks the node or dispatches a visual cursor tap!
+     * Universal matcher: searches visible text, contentDescription (icon labels on IG/YT/OuterTune/WhatsApp/ColorOS),
+     * AND viewIdResourceName — glides the color-synced PC cursor to the target and clicks it!
      */
     fun tapByText(query: String): Boolean {
         if (!ensureSafe() || query.isBlank()) return false
         val q = query.trim().lowercase()
         val root = rootInActiveWindow ?: return false
-        var bestNode: AccessibilityNodeInfo? = null
+        var exactNode: AccessibilityNodeInfo? = null
+        var partialNode: AccessibilityNodeInfo? = null
 
         fun search(n: AccessibilityNodeInfo?) {
-            if (n == null || bestNode != null) return
+            if (n == null || exactNode != null) return
             if (n.isVisibleToUser) {
                 val txt = n.text?.toString()?.trim()?.lowercase().orEmpty()
                 val desc = n.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
                 val vid = n.viewIdResourceName?.substringAfterLast("/")?.lowercase().orEmpty()
-                if ((txt.isNotEmpty() && (txt == q || txt.contains(q))) ||
-                    (desc.isNotEmpty() && (desc == q || desc.contains(q))) ||
-                    (vid.isNotEmpty() && vid.contains(q))
-                ) {
-                    bestNode = n
+                if (txt == q || desc == q) {
+                    exactNode = n
                     return
+                }
+                if (partialNode == null && (
+                        (txt.isNotEmpty() && txt.contains(q)) ||
+                        (desc.isNotEmpty() && desc.contains(q)) ||
+                        (vid.isNotEmpty() && vid.contains(q))
+                    )
+                ) {
+                    partialNode = n
                 }
             }
             for (i in 0 until n.childCount) search(n.getChild(i))
         }
         search(root)
-        val hit = bestNode ?: return false
+        val hit = exactNode ?: partialNode ?: return false
+        return clickNodeWithCursor(hit, query.uppercase().take(12))
+    }
+
+    private fun clickNodeWithCursor(hit: AccessibilityNodeInfo, label: String): Boolean {
         val rect = Rect()
         hit.getBoundsInScreen(rect)
         if (rect.width() > 4 && rect.height() > 4) {
-            MayaOverlayService.showCursor(this, rect.centerX().toFloat(), rect.centerY().toFloat(), query.uppercase().take(12))
+            MayaOverlayService.showCursor(this, rect.centerX().toFloat(), rect.centerY().toFloat(), label)
         }
         var curr: AccessibilityNodeInfo? = hit
         while (curr != null) {
@@ -201,26 +216,160 @@ class MayaAccessibilityService : AccessibilityService() {
             curr = curr.parent
         }
         return if (rect.width() > 4 && rect.height() > 4) {
-            tap(rect.centerX().toFloat(), rect.centerY().toFloat(), query.uppercase().take(12))
+            tap(rect.centerX().toFloat(), rect.centerY().toFloat(), label)
         } else false
+    }
+
+    /**
+     * In-App First Search: Finds an active search input OR taps the in-app Search icon/bar,
+     * waits for the input box, glides the cursor onto it, types query, and submits!
+     * Never opens Chrome/Google.
+     */
+    fun searchInsideCurrentApp(query: String): Boolean {
+        if (!ensureSafe() || query.isBlank()) return false
+        val root = rootInActiveWindow ?: return false
+        var editable = findEditableNode(root)
+        if (editable == null) {
+            val searchHints = listOf(
+                "search", "action_search", "menu_search", "search_button",
+                "search_bar", "search_icon", "search_src_text", "find", "explore"
+            )
+            var tappedSearch = false
+            for (hint in searchHints) {
+                if (tapByText(hint)) {
+                    tappedSearch = true
+                    break
+                }
+            }
+            if (!tappedSearch) return false
+            // Poll briefly for the search EditText to appear
+            for (attempt in 0 until 6) {
+                try { Thread.sleep(220) } catch (_: Throwable) {}
+                val freshRoot = rootInActiveWindow ?: continue
+                editable = findEditableNode(freshRoot)
+                if (editable != null) break
+            }
+        }
+        if (editable == null) return false
+        return typeIntoNode(editable, query, submit = true)
+    }
+
+    /**
+     * Smart Ad-Free YouTube Video Picker:
+     * Inspects Accessibility nodes, skips Sponsored / Ad / Install / Amazon Music cards,
+     * and taps the first real video result matching the query (with gliding PC cursor!).
+     */
+    fun tapFirstRealYoutubeVideo(query: String): Boolean {
+        if (!ensureSafe()) return false
+        val root = rootInActiveWindow ?: return false
+        val dm = resources.displayMetrics
+        val minY = (dm.heightPixels * 0.16f).toInt()
+        val maxY = (dm.heightPixels * 0.88f).toInt()
+        val queryWords = query.lowercase().split(Regex("\\s+")).filter { it.length >= 3 }
+
+        val adWords = listOf(
+            "sponsored", "ad ·", "install", "visit advertiser", "download now",
+            "shop now", "amazon music", "get it on google play", "open app", "sign up"
+        )
+
+        fun collectSubtreeText(node: AccessibilityNodeInfo?, sb: StringBuilder, depth: Int = 0) {
+            if (node == null || depth > 5 || sb.length > 500) return
+            node.text?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(" ") }
+            node.contentDescription?.toString()?.let { if (it.isNotBlank()) sb.append(it).append(" ") }
+            for (i in 0 until node.childCount) collectSubtreeText(node.getChild(i), sb, depth + 1)
+        }
+
+        val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Int>>()
+        fun walk(n: AccessibilityNodeInfo?) {
+            if (n == null) return
+            if (n.isVisibleToUser && n.isClickable) {
+                val r = Rect()
+                n.getBoundsInScreen(r)
+                if (r.top >= minY && r.bottom <= maxY && r.width() > dm.widthPixels * 0.45f && r.height() > 110) {
+                    val sb = StringBuilder()
+                    collectSubtreeText(n, sb)
+                    val blob = sb.toString().lowercase()
+                    val isAd = adWords.any { blob.contains(it) }
+                    if (!isAd && blob.length > 6) {
+                        var score = 10
+                        for (w in queryWords) {
+                            if (blob.contains(w)) score += 25
+                        }
+                        if (blob.contains("minute") || blob.contains("second") || blob.contains("views") || blob.contains("crore") || blob.contains("lakh") || blob.contains("ago")) {
+                            score += 15
+                        }
+                        candidates.add(Pair(n, score))
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i))
+        }
+        walk(root)
+
+        val best = candidates.maxByOrNull { it.second }?.first
+        return if (best != null) {
+            clickNodeWithCursor(best, "PLAY")
+        } else {
+            // Safe lower fallback below typical top Sponsored ad slot
+            tap(dm.widthPixels * 0.5f, dm.heightPixels * 0.56f, "PLAY")
+        }
+    }
+
+    /**
+     * In-App Settings First: Looks for Settings / More options / Menu inside the current app
+     * before falling back to Android Phone Settings.
+     */
+    fun openInAppSettings(): Boolean {
+        if (!ensureSafe() || isHomeScreen()) return false
+        if (tapByText("Settings") || tapByText("Preferences")) return true
+        val openedMenu = tapByText("More options") || tapByText("Menu") ||
+            tapByText("Navigation drawer") || tapByText("Account") || tapByText("Profile")
+        if (openedMenu) {
+            try { Thread.sleep(550) } catch (_: Throwable) {}
+            if (tapByText("Settings") || tapByText("Settings and privacy") || tapByText("Preferences")) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Play track/item directly if already visible on screen (e.g. paused "Safar" in OuterTune)
+     * without launching Chrome or re-searching!
+     */
+    fun tapPlayOrTrackOnScreen(query: String): Boolean {
+        if (!ensureSafe()) return false
+        val q = query.trim()
+        if (q.isNotEmpty() && tapByText(q)) {
+            try { Thread.sleep(380) } catch (_: Throwable) {}
+            tapByText("Play")
+            return true
+        }
+        return tapByText("Play") || tapByText("Resume")
     }
 
     fun typeText(text: String, submit: Boolean = true): Boolean {
         if (!ensureSafe()) return false
         val root = rootInActiveWindow ?: return false
         val target = findEditableNode(root) ?: return false
+        return typeIntoNode(target, text, submit)
+    }
+
+    private fun typeIntoNode(target: AccessibilityNodeInfo, text: String, submit: Boolean): Boolean {
         if (target.isPassword) return false
         val rect = Rect()
         target.getBoundsInScreen(rect)
         if (rect.width() > 4 && rect.height() > 4) {
             MayaOverlayService.showCursor(this, rect.centerX().toFloat(), rect.centerY().toFloat(), "TYPE")
         }
+        target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
         val typed = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         if (typed && submit) {
+            try { Thread.sleep(160) } catch (_: Throwable) {}
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val imeOk = target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
                 if (!imeOk) {
@@ -297,13 +446,35 @@ class MayaAccessibilityService : AccessibilityService() {
     }
 
     fun globalNav(action: String): Boolean {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
         return when (action.lowercase()) {
-            "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
-            "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
-            "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
-            "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
-            "quick_settings" -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
-            "close_panel" -> closeSystemPanel()
+            "back" -> {
+                MayaOverlayService.showCursorSwipe(this, w * 0.96f, h * 0.55f, w * 0.72f, h * 0.55f, 200L, "BACK")
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+            "home" -> {
+                MayaOverlayService.showCursorSwipe(this, w * 0.50f, h * 0.96f, w * 0.50f, h * 0.76f, 220L, "HOME")
+                performGlobalAction(GLOBAL_ACTION_HOME)
+            }
+            "recents" -> {
+                MayaOverlayService.showCursorSwipe(this, w * 0.50f, h * 0.96f, w * 0.50f, h * 0.65f, 280L, "RECENTS")
+                performGlobalAction(GLOBAL_ACTION_RECENTS)
+            }
+            "notifications" -> {
+                // Visibly glide cursor to top edge and pull notification shade down!
+                MayaOverlayService.showCursorSwipe(this, w * 0.50f, 24f, w * 0.50f, h * 0.48f, 340L, "NOTIFICATIONS")
+                performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+            }
+            "quick_settings" -> {
+                MayaOverlayService.showCursorSwipe(this, w * 0.80f, 24f, w * 0.80f, h * 0.52f, 340L, "QUICK")
+                performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+            }
+            "close_panel" -> {
+                MayaOverlayService.showCursorSwipe(this, w * 0.50f, h * 0.70f, w * 0.50f, h * 0.20f, 240L, "CLOSE")
+                closeSystemPanel()
+            }
             "power_dialog" -> performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
             else -> false
         }
@@ -440,7 +611,7 @@ class MayaAccessibilityService : AccessibilityService() {
 
     fun dragAndDrop(x1: Float, y1: Float, x2: Float, y2: Float): Boolean {
         if (!ensureSafe()) return false
-        MayaOverlayService.showCursor(this, x2, y2, "DRAG")
+        MayaOverlayService.showCursorSwipe(this, x1, y1, x2, y2, 520L, "DRAG")
         val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
         val stroke = GestureDescription.StrokeDescription(path, 0, 520)
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)

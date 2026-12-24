@@ -2593,7 +2593,7 @@ ${body}`); } catch (e) {} } }
               if (window.MayaNative) result = JSON.parse(window.MayaNative.mediaControl(String(args.action || "toggle")));
               else result = { ok: false, error: "Available once installed as the Maya Android APK." };
             } else if (fc.name === "search_in_app") {
-              if (window.MayaNative) result = JSON.parse(window.MayaNative.searchInApp(String(args.app || "youtube"), String(args.query || "")));
+              if (window.MayaNative) result = JSON.parse(window.MayaNative.searchInApp(String(args.app || "current"), String(args.query || "")));
               else result = { ok: false, error: "Available once installed as the Maya Android APK." };
             } else if (fc.name === "read_screen") {
               if (window.MayaNative) result = JSON.parse(window.MayaNative.readScreen());
@@ -4400,6 +4400,47 @@ ${body}`); } catch (e) {} } }
       stopLiveSession();
     } else if (!paused && mic && !mic.classList.contains("active")) {
       mic.click();
+    }
+  };
+
+  // Sync API key, voice & accent color into Android native SharedPreferences for MayaLiveService
+  function pushNativeLiveConfig() {
+    if (!window.MayaNative || !window.MayaNative.syncLiveConfig) return;
+    const acc = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#FF1F3D";
+    const key = (typeof state !== "undefined" && state.apiKey) ? state.apiKey : (localStorage.getItem("maya_key_v2") || "");
+    const voice = (typeof state !== "undefined" && state.voice) ? state.voice : "Aoede";
+    window.MayaNative.syncLiveConfig(key, voice, acc);
+  }
+  pushNativeLiveConfig();
+  setInterval(() => {
+    pushNativeLiveConfig();
+    if (window.MayaNative && window.MayaNative.setWebLiveActive) {
+      const mic = document.getElementById("micBtn");
+      const active = !!(mic && mic.classList.contains("active")) || (typeof liveWs !== "undefined" && liveWs && liveWs.readyState === WebSocket.OPEN);
+      window.MayaNative.setWebLiveActive(active);
+    }
+  }, 1500);
+
+  // Seamless handoff to native MayaLiveService when leaving app (zero 60s ColorOS freeze!)
+  window.onNativeHandoffToBg = function() {
+    if (typeof stopLiveSession === "function") {
+      try { stopLiveSession(); } catch (e) {}
+    }
+  };
+
+  // Seamless resume when returning to Maya app (NEVER restarts with "Hey there, how are you?")
+  window.onNativeResumeFromBg = function() {
+    if (typeof startLiveSession === "function") {
+      try { startLiveSession(false); } catch (e) {}
+    }
+  };
+
+  // Mirror floating ring color changes back into in-app Optical Ring
+  window.onNativeAccentSync = function(hex) {
+    if (hex && /^#[0-9a-fA-F]{6}$/.test(hex)) {
+      document.documentElement.style.setProperty("--accent", hex);
+      document.documentElement.style.setProperty("--accent-soft", hex + "33");
+      document.documentElement.style.setProperty("--accent-glow", hex + "99");
     }
   };
 

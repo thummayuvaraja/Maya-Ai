@@ -12,6 +12,8 @@ import android.os.IBinder
 /**
  * Persistent ForegroundService for "Hey Maya" / "Hi Maya" / "Hello Maya" wake word.
  * Survives swiping Maya away from Recents on Android 13-17.
+ * On wake: immediately opens the pure Optical Ring + color-synced PC cursor right on the Home Screen
+ * and starts MayaLiveService natively (no jarring app launch needed when API key is saved!).
  */
 class MayaWakeService : Service() {
 
@@ -50,12 +52,25 @@ class MayaWakeService : Service() {
             .build()
         )
         wake = MayaWakeWord(this) {
+            MayaSfx.playChime()
+            MayaOverlayService.userHidOverlay = false
+            MayaOverlayService.setHiddenForAppForeground(this, false)
             MayaOverlayService.start(this)
-            val i = Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                putExtra("auto_listen", true)
+            MayaOverlayService.setCursorVisible(this, true)
+            MayaOverlayService.setPausedState(this, false)
+
+            val hasKey = !getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
+                .getString("api_key", "")?.trim().isNullOrBlank()
+            if (hasKey && !MayaOverlayService.appInForeground) {
+                // Stay right on the Home Screen / current app with Optical Ring + live voice + cursor!
+                MayaLiveService.start(this, autoGreet = true)
+            } else {
+                val i = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    putExtra("auto_listen", true)
+                }
+                startActivity(i)
             }
-            startActivity(i)
         }.also { it.setEnabled(true) }
     }
 

@@ -70,15 +70,21 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- Floating Stop Pill + Guide Mode Reticle + 10-Min Auto-Off -->
+        <!-- Pure Floating Optical Ring + Color-Synced Tiny PC Cursor -->
         <service
             android:name=".MayaOverlayService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Floating voice assistant stop pill and Guide Mode visual highlight overlay" />
+                android:value="Floating voice assistant optical ring and color-synced action cursor overlay" />
         </service>
+
+        <!-- Native Always-On Background Gemini Live Voice Service (Zero ColorOS WebView Freeze) -->
+        <service
+            android:name=".MayaLiveService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <!-- Quick Settings Tile -->
         <service
@@ -114,7 +120,6 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/maya_widget_info" />
         </receiver>
-
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -1,25 +1,24 @@
 package com.maya.optical
 
-import android.app.SearchManager
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
-import android.app.ActivityManager
-import android.content.IntentFilter
 import android.os.BatteryManager
-import android.os.StatFs
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import android.os.SystemClock
-import java.io.File
 import android.provider.AlarmClock
 import android.provider.ContactsContract
 import android.provider.Settings
-import org.json.JSONArray
 import android.view.KeyEvent
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 class MayaActionExecutor(private val ctx: Context) {
 
@@ -63,7 +62,10 @@ class MayaActionExecutor(private val ctx: Context) {
                 MayaAccessibilityService.instance?.closeSystemPanel()
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ctx.startActivity(launch)
-                JSONObject().put("ok", true).put("opened", hit.loadLabel(pm).toString())
+                JSONObject()
+                    .put("ok", true)
+                    .put("opened", hit.loadLabel(pm).toString())
+                    .put("package", hit.activityInfo.packageName)
             } else {
                 JSONObject().put("ok", false).put("error", "Launch intent missing")
             }
@@ -86,8 +88,16 @@ class MayaActionExecutor(private val ctx: Context) {
                 if (!ok) dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_REWIND)
                 JSONObject().put("ok", true).put("action", "back_10s").put("usedAccessibility", ok)
             }
-            "play" -> { dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY); JSONObject().put("ok", true).put("action", "play") }
-            "pause" -> { dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PAUSE); JSONObject().put("ok", true).put("action", "pause") }
+            "play" -> {
+                val tapped = MayaAccessibilityService.instance?.tapByText("Play") ?: false
+                if (!tapped) dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY)
+                JSONObject().put("ok", true).put("action", "play").put("tappedUi", tapped)
+            }
+            "pause" -> {
+                val tapped = MayaAccessibilityService.instance?.tapByText("Pause") ?: false
+                if (!tapped) dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PAUSE)
+                JSONObject().put("ok", true).put("action", "pause").put("tappedUi", tapped)
+            }
             "stop" -> { dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_STOP); JSONObject().put("ok", true).put("action", "stop") }
             "next" -> { dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_NEXT); JSONObject().put("ok", true).put("action", "next") }
             "previous", "prev" -> { dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS); JSONObject().put("ok", true).put("action", "previous") }
@@ -101,19 +111,72 @@ class MayaActionExecutor(private val ctx: Context) {
         am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
     }
 
+    /**
+     * In-App First Search (ZERO unwanted Chrome/Google fallback!):
+     * - Opens Chrome/Google ONLY when app explicitly says google/chrome/web/browser.
+     * - For YouTube/Spotify/Maps/Play Store: uses native deep links.
+     * - For OuterTune, WhatsApp, Instagram, or ANY other app (or "current"):
+     *   opens the app (if not already open) and searches DIRECTLY inside the app via Accessibility!
+     */
     fun searchInApp(app: String, query: String): JSONObject {
         val a = app.lowercase().trim()
         val enc = Uri.encode(query)
         return try {
-            val intent = when {
-                a.contains("youtube") -> Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$enc"))
-                a.contains("spotify") -> Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:$enc"))
-                a.contains("map") -> Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$enc"))
-                a.contains("play") -> Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=$enc"))
-                else -> Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$enc"))
-            }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ctx.startActivity(intent)
-            JSONObject().put("ok", true).put("app", app).put("query", query)
+            when {
+                a.contains("youtube") -> {
+                    val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$enc"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(i)
+                    JSONObject().put("ok", true).put("app", "YouTube").put("query", query)
+                }
+                a.contains("spotify") -> {
+                    val i = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:$enc"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(i)
+                    JSONObject().put("ok", true).put("app", "Spotify").put("query", query)
+                }
+                a.contains("map") -> {
+                    val i = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$enc"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(i)
+                    JSONObject().put("ok", true).put("app", "Maps").put("query", query)
+                }
+                a.contains("play store") || a == "play" -> {
+                    val i = Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=$enc"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(i)
+                    JSONObject().put("ok", true).put("app", "Play Store").put("query", query)
+                }
+                a == "google" || a == "chrome" || a == "browser" || a == "web" -> {
+                    val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$enc"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(i)
+                    JSONObject().put("ok", true).put("app", "Google").put("query", query)
+                }
+                else -> {
+                    // First priority: stay inside current app or open the requested app and search natively inside it!
+                    val svc = MayaAccessibilityService.instance
+                    if (a.isNotEmpty() && a != "current" && a != "this" && a != "app") {
+                        val activePkg = MayaAccessibilityService.activePackage.lowercase()
+                        if (!activePkg.contains(a.replace(" ", ""))) {
+                            val opened = openApp(app)
+                            if (opened.optBoolean("ok")) {
+                                try { Thread.sleep(1150) } catch (_: Throwable) {}
+                            }
+                        }
+                    }
+                    if (svc != null) {
+                        val searched = svc.searchInsideCurrentApp(query)
+                        JSONObject()
+                            .put("ok", searched)
+                            .put("app", app.ifBlank { MayaAccessibilityService.activePackage })
+                            .put("query", query)
+                            .put("inApp", true)
+                    } else {
+                        JSONObject().put("ok", false).put("error", "Enable Maya Controls in Accessibility to search inside $app.")
+                    }
+                }
+            }
         } catch (e: Exception) {
             JSONObject().put("ok", false).put("error", e.message ?: "Search failed")
         }
@@ -166,8 +229,16 @@ class MayaActionExecutor(private val ctx: Context) {
                     JSONObject().put("ok", true).put("timerSeconds", sec)
                 }
                 "settings" -> {
-                    MayaAccessibilityService.instance?.closeSystemPanel()
-                    val act = when (value.lowercase()) {
+                    val v = value.lowercase().trim()
+                    val svc = MayaAccessibilityService.instance
+                    // Priority 1: If user is inside an app and asks for generic "settings" (not phone/system settings), open IN-APP settings first!
+                    if ((v.isEmpty() || v == "app" || v == "settings" || v == "in_app") && svc != null && !svc.isHomeScreen()) {
+                        if (svc.openInAppSettings()) {
+                            return JSONObject().put("ok", true).put("settings", "in_app").put("package", MayaAccessibilityService.activePackage)
+                        }
+                    }
+                    svc?.closeSystemPanel()
+                    val act = when (v) {
                         "wifi" -> Settings.ACTION_WIFI_SETTINGS
                         "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
                         "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
@@ -203,7 +274,7 @@ class MayaActionExecutor(private val ctx: Context) {
             n.contains("drive") -> {
                 setDeviceControl("volume", "85")
                 MayaOverlayService.start(ctx)
-                JSONObject().put("ok", true).put("routine", "drive").put("note", "Floating Maya pill active, volume 85%.")
+                JSONObject().put("ok", true).put("routine", "drive").put("note", "Floating Maya ring active, volume 85%.")
             }
             n.contains("night") -> {
                 setDeviceControl("volume", "15")

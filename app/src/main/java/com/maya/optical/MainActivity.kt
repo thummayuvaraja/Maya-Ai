@@ -44,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private val taskHandler = Handler(Looper.getMainLooper())
     @Volatile private var planGeneration: Int = 0
     @Volatile private var agentStepWaitMs: Long = 1050L
+    @Volatile private var webLiveActive: Boolean = false
 
     private val screenCastLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -209,12 +210,41 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Never show double floating ring/cursor inside Maya app itself
+        MayaOverlayService.setHiddenForAppForeground(this, true)
+        val wasBgLive = MayaLiveService.isRunning
+        if (wasBgLive) {
+            MayaLiveService.stop(this)
+        }
+        val savedHex = getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
+            .getString("accent_hex", MayaOverlayService.currentAccentHex) ?: "#FF1F3D"
+        if (this::webView.isInitialized) {
+            webView.postDelayed({
+                webView.evaluateJavascript("window.onNativeAccentSync && window.onNativeAccentSync('$savedHex');", null)
+                if (wasBgLive) {
+                    webView.evaluateJavascript("window.onNativeResumeFromBg && window.onNativeResumeFromBg();", null)
+                }
+            }, 250L)
+        }
+    }
+
     override fun onPause() {
         super.onPause()
+        MayaOverlayService.setHiddenForAppForeground(this, false)
         if (!MayaOverlayService.userHidOverlay && Settings.canDrawOverlays(this)) {
             MayaOverlayService.start(this)
         }
-        if (MayaOverlayService.isRunning) {
+        val hasKey = !getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
+            .getString("api_key", "")?.trim().isNullOrBlank()
+        if (webLiveActive && hasKey) {
+            // Seamless handoff to native Kotlin MayaLiveService so ColorOS NEVER freezes Maya in background!
+            try {
+                webView.evaluateJavascript("window.onNativeHandoffToBg && window.onNativeHandoffToBg();", null)
+            } catch (_: Throwable) {}
+            MayaLiveService.start(this, autoGreet = false)
+        } else if (MayaOverlayService.isRunning) {
             try {
                 if (wakeLock?.isHeld == false) wakeLock?.acquire(10 * 60 * 1000L)
                 webView.onResume()
@@ -466,11 +496,33 @@ class MainActivity : AppCompatActivity() {
             val res = executor.searchInApp("youtube", query)
             taskHandler.postDelayed({
                 val svc = MayaAccessibilityService.instance ?: return@postDelayed
-                val dm = resources.displayMetrics
-                // Tap first video result cleanly with gliding PC cursor!
-                svc.tap(dm.widthPixels * 0.5f, dm.heightPixels * 0.34f, "PLAY")
-            }, 2200L)
+                // Smart ad-free picker: skips Sponsored / Amazon Music / Install ads and taps real video!
+                svc.tapFirstRealYoutubeVideo(query)
+            }, 2300L)
             return res.toString()
+        }
+
+        @JavascriptInterface
+        fun tapPlayOrTrack(query: String): String {
+            val ok = MayaAccessibilityService.instance?.tapPlayOrTrackOnScreen(query) ?: false
+            return JSONObject().put("ok", ok).put("query", query).toString()
+        }
+
+        @JavascriptInterface
+        fun syncLiveConfig(apiKey: String, voiceName: String, accentHex: String) {
+            val ed = getSharedPreferences("maya_prefs", Context.MODE_PRIVATE).edit()
+            if (apiKey.isNotBlank()) ed.putString("api_key", apiKey.trim())
+            if (voiceName.isNotBlank()) ed.putString("voice_name", voiceName.trim())
+            if (accentHex.startsWith("#")) {
+                ed.putString("accent_hex", accentHex.trim())
+                MayaOverlayService.setAccentColor(this@MainActivity, accentHex.trim())
+            }
+            ed.apply()
+        }
+
+        @JavascriptInterface
+        fun setWebLiveActive(active: Boolean) {
+            webLiveActive = active
         }
 
         @JavascriptInterface
@@ -551,7 +603,7 @@ class MainActivity : AppCompatActivity() {
                         lastSig = sig
                         when (act) {
                             "open_app" -> executor.openApp(arg)
-                            "search_in_app" -> executor.searchInApp(step.optString("app", "google"), arg)
+                            "search_in_app" -> executor.searchInApp(step.optString("app", "current"), arg)
                             "tap_text" -> svc?.tapByText(arg)
                             "type" -> svc?.typeText(arg, step.optBoolean("submit", true))
                             "scroll" -> svc?.scroll(arg.ifBlank { "down" })
