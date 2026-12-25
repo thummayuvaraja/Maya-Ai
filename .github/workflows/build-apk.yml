@@ -1,4 +1,4 @@
-name: Build Maya Optical v3.6 WAKE AND HOME FIX APK
+name: Build Maya Optical v3.7 AUDIO AND WAKE FIX APK
 
 on:
   push:
@@ -39,8 +39,8 @@ jobs:
         run: |
           VC=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n1)
           VN=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1)
-          echo "code=${VC:-36}" >> $GITHUB_OUTPUT
-          echo "name=${VN:-3.6.0-WAKE-AND-HOME-FIX}" >> $GITHUB_OUTPUT
+          echo "code=${VC:-37}" >> $GITHUB_OUTPUT
+          echo "name=${VN:-3.7.0-AUDIO-AND-WAKE-REALFIX}" >> $GITHUB_OUTPUT
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4

@@ -96,6 +96,7 @@ class MayaLiveService : Service() {
     private val toolPool = Executors.newSingleThreadExecutor()
     private val micRunning = AtomicBoolean(false)
     private var micThread: Thread? = null
+    @Volatile private var activeRecord: AudioRecord? = null
     @Volatile private var rawMediaListenMode = false
     private var modelIdx = 0
     private var setupComplete = false
@@ -114,6 +115,10 @@ class MayaLiveService : Service() {
         MayaWakeService.setPausedForLive(true)
         executor = MayaActionExecutor(this)
         audioPlayer = MayaAudioPlayer()
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            if (am.mode != android.media.AudioManager.MODE_NORMAL) am.mode = android.media.AudioManager.MODE_NORMAL
+        } catch (_: Throwable) {}
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Maya::NativeLiveLock").apply {
@@ -209,9 +214,9 @@ class MayaLiveService : Service() {
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 ws = null
                 stopMicCapture()
-                if (!destroyed && code != 1000) {
+                if (!destroyed) {
                     if (!setupComplete) modelIdx = (modelIdx + 1) % MODEL_CANDIDATES.size
-                    mainHandler.postDelayed({ if (!destroyed) connectWebSocket() }, 1200L)
+                    mainHandler.postDelayed({ if (!destroyed) connectWebSocket() }, 900L)
                 }
             }
         })
@@ -231,6 +236,7 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
 5. IN-APP FIRST PRIORITY: NEVER open Chrome/Google unless asked for Google/Chrome/web. Use `play_youtube` for YouTube (skips Sponsored ads), `tap_play_or_track` / `search_in_app` inside OuterTune/WhatsApp/Instagram/Notes, and `device_control(kind="settings", value="in_app")` for in-app settings.
 6. DEEP SCROLL: When the user says "scroll until you find X" (like finding Maya in Widgets or a video/document), call `scroll_to_text(query="X", max_scrolls="18", tap_when_found="false")` so it keeps scrolling until found!
 7. COLOR SYNC: When asked to change color, call `change_theme_color` so both the Optical Ring and PC cursor change immediately.
+8. SEE BEFORE ACTING (NEVER GUESS BLINDLY): Whenever you are inside an app (WhatsApp, Instagram, Uber, Rapido, Blinkit, Notes, Settings, etc.) and aren't 100% sure of the exact button text, ALWAYS call `read_screen` FIRST to inspect the real visible buttons and coordinates, then tap/type accurately!
         """.trimIndent()
 
         val decls = JSONArray()
@@ -258,6 +264,10 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
             .put(fnDecl("set_reminder", "Set a reminder or alarm.", mapOf("title" to "Reminder title", "hour" to "Hour 0-23", "minute" to "Minute 0-59")))
             .put(fnDecl("get_phone_health", "Check battery, storage, RAM, and temperature.", emptyMap()))
             .put(fnDecl("list_installed_apps", "List installed apps on the phone.", emptyMap()))
+            .put(fnDecl("lookup_contact", "Look up a contact's name and phone number from Contacts.", mapOf("name" to "Contact name")))
+            .put(fnDecl("take_screenshot", "Take a screenshot of the current screen.", emptyMap()))
+            .put(fnDecl("pinch_zoom", "Pinch zoom in or out on maps, photos, or documents.", mapOf("zoom_in" to "true to zoom in, false to zoom out")))
+            .put(fnDecl("drag_and_drop", "Drag from (x1,y1) to (x2,y2) on screen (e.g. moving widgets or sliders).", mapOf("x1" to "Start X", "y1" to "Start Y", "x2" to "End X", "y2" to "End Y")))
 
         val setup = JSONObject().put(
             "setup", JSONObject()
@@ -315,6 +325,10 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
     private fun handleServerJson(raw: String) {
         try {
             val obj = JSONObject(raw)
+            if (obj.has("goAway")) {
+                try { ws?.close(1001, "GoAway reconnect") } catch (_: Throwable) {}
+                return
+            }
             if (obj.has("setupComplete")) {
                 setupComplete = true
                 MayaOverlayService.setHudState(this, "listen")
@@ -487,6 +501,11 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
                             "back", "home", "recents", "notifications", "quick_settings", "close_panel" -> svc?.globalNav(act) ?: false
                             "media" -> executor.mediaControl(arg).optBoolean("ok")
                             "settings" -> executor.setDeviceControl("settings", arg).optBoolean("ok")
+                            "screenshot" -> svc?.takeScreenshotNow() ?: false
+                            "split_screen" -> svc?.globalNav("split_screen") ?: false
+                            "tap_play_or_track" -> svc?.tapPlayOrTrackOnScreen(arg) ?: false
+                            "double_tap" -> svc?.doubleTap(step.optDouble("x", 540.0).toFloat(), step.optDouble("y", 960.0).toFloat()) ?: false
+                            "long_press" -> svc?.longPress(step.optDouble("x", 540.0).toFloat(), step.optDouble("y", 960.0).toFloat()) ?: false
                             else -> false
                         }
                         results.put(JSONObject().put("step", act).put("ok", stepOk))
@@ -570,6 +589,15 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
                 "set_reminder" -> executor.setReminder(args.optString("title", "Maya Reminder"), args.optString("hour", "8").toIntOrNull() ?: 8, args.optString("minute", "0").toIntOrNull() ?: 0)
                 "get_phone_health" -> executor.getPhoneHealth()
                 "list_installed_apps" -> executor.listInstalledApps()
+                "lookup_contact" -> executor.lookupContact(args.optString("name", ""))
+                "take_screenshot" -> JSONObject().put("ok", svc?.takeScreenshotNow() ?: false)
+                "pinch_zoom" -> JSONObject().put("ok", svc?.pinchZoom(args.optString("zoom_in", "true").lowercase() != "false") ?: false)
+                "drag_and_drop" -> JSONObject().put("ok", svc?.dragAndDrop(
+                    args.optString("x1", "540").toFloatOrNull() ?: 540f,
+                    args.optString("y1", "960").toFloatOrNull() ?: 960f,
+                    args.optString("x2", "540").toFloatOrNull() ?: 540f,
+                    args.optString("y2", "500").toFloatOrNull() ?: 500f
+                ) ?: false)
                 else -> JSONObject().put("ok", false).put("error", "Unknown tool: $name")
             }
         } catch (e: Exception) {
@@ -593,7 +621,9 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
             ).coerceAtLeast(3200)
             var rec: AudioRecord? = null
             try {
-                val primarySource = if (useRawMic) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                // CRITICAL OPPO ColorOS fix: VOICE_RECOGNITION / MIC keeps loudspeaker loud & clear!
+                // (VOICE_COMMUNICATION routes OPPO audio HAL to silent earpiece mode!)
+                val primarySource = if (useRawMic) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.VOICE_RECOGNITION
                 rec = AudioRecord(
                     primarySource,
                     sampleRate,
@@ -611,11 +641,14 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
                         minBuf * 2
                     )
                 }
+                activeRecord = rec
                 rec.startRecording()
                 val buf = ByteArray(1600) // ~50ms low-latency chunks at 16kHz PCM16
                 while (micRunning.get() && !destroyed) {
-                    val read = rec.read(buf, 0, buf.size)
-                    if (read > 0 && !pausedState && setupComplete) {
+                    val read = try { rec.read(buf, 0, buf.size) } catch (_: Throwable) { -1 }
+                    if (read <= 0) break
+                    val speakingSelf = !useRawMic && (audioPlayer?.isRecentlyPlaying(420L) == true)
+                    if (!pausedState && setupComplete && !speakingSelf) {
                         val b64 = Base64.encodeToString(buf, 0, read, Base64.NO_WRAP)
                         val chunk = JSONObject().put(
                             "realtimeInput", JSONObject().put(
@@ -631,6 +664,7 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
                 }
             } catch (_: Throwable) {
             } finally {
+                if (activeRecord == rec) activeRecord = null
                 try { rec?.stop() } catch (_: Throwable) {}
                 try { rec?.release() } catch (_: Throwable) {}
                 micRunning.set(false)
@@ -640,6 +674,10 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
 
     private fun stopMicCapture() {
         micRunning.set(false)
+        val r = activeRecord
+        activeRecord = null
+        try { r?.stop() } catch (_: Throwable) {}
+        try { r?.release() } catch (_: Throwable) {}
         try { micThread?.interrupt() } catch (_: Throwable) {}
         micThread = null
     }
