@@ -4470,25 +4470,7 @@ ${body}`); } catch (e) {} } }
     });
   });
 
-  // Clear ON/OFF status pill next to MAYA wordmark so you always know if Maya is LIVE or STANDBY
-  const wm = document.getElementById("wordmark");
-  let statusBadge = document.getElementById("mayaLiveBadge");
-  if (wm && !statusBadge) {
-    statusBadge = document.createElement("span");
-    statusBadge.id = "mayaLiveBadge";
-    statusBadge.style.cssText = "margin-left:8px;padding:2px 8px;border-radius:999px;font-size:9px;letter-spacing:0.14em;font-weight:700;vertical-align:middle;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.06);color:#9ca3af;";
-    statusBadge.textContent = "STANDBY";
-    wm.appendChild(statusBadge);
-  }
-  setInterval(() => {
-    if (!statusBadge) return;
-    const mic = document.getElementById("micBtn");
-    const active = !!(mic && mic.classList.contains("active")) || (typeof liveWs !== "undefined" && liveWs && liveWs.readyState === WebSocket.OPEN);
-    statusBadge.textContent = active ? "LIVE" : "STANDBY";
-    statusBadge.style.color = active ? "#ffffff" : "#9ca3af";
-    statusBadge.style.borderColor = active ? "var(--accent, #ff1f3d)" : "rgba(255,255,255,0.16)";
-    statusBadge.style.background = active ? "var(--accent-soft, rgba(255,31,61,0.22))" : "rgba(255,255,255,0.06)";
-  }, 500);
+
 
   // Guaranteed immediate kill of WebView live socket + mic when handing off to native MayaLiveService (ZERO two voices!)
   window.onNativeHandoffToBg = function() {

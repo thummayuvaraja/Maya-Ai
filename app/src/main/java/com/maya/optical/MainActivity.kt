@@ -118,7 +118,7 @@ class MainActivity : AppCompatActivity() {
             }
         } catch (_: Throwable) {}
         updater = MayaAutoUpdater(this)
-        nativeAudio = MayaAudioPlayer()
+        nativeAudio = MayaAudioPlayer.shared.also { it.requestFocus(this) }
         smartSensors = MayaSmartSensors(
             this,
             onLowBattery = { pct ->
@@ -323,6 +323,18 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun screenAction(type: String, textOrDir: String, x: Float, y: Float): String {
+            if (type.equals("home", true)) {
+                return try {
+                    val home = Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_HOME)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(home)
+                    JSONObject().put("ok", true).put("type", "home").toString()
+                } catch (_: Throwable) {
+                    val ok = MayaAccessibilityService.instance?.globalNav("home") ?: false
+                    JSONObject().put("ok", ok).put("type", "home").toString()
+                }
+            }
             val svc = MayaAccessibilityService.instance
                 ?: return JSONObject().put("ok", false).put("error", "Enable Maya Controls in Accessibility settings.").toString()
             if (!svc.ensureSafe()) {

@@ -47,7 +47,7 @@ class MayaLiveService : Service() {
         private const val CH_ID = "maya_live_bg_ch"
 
         @Volatile var isRunning: Boolean = false
-        @Volatile private var pausedState: Boolean = false
+        @Volatile var isPaused: Boolean = false
         @Volatile private var activeInstance: MayaLiveService? = null
 
         private val MODEL_CANDIDATES = listOf(
@@ -78,7 +78,7 @@ class MayaLiveService : Service() {
         }
 
         fun updatePaused(paused: Boolean) {
-            pausedState = paused
+            isPaused = paused
             if (paused) activeInstance?.audioPlayer?.stopAndFlush()
         }
     }
@@ -109,12 +109,12 @@ class MayaLiveService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
-        pausedState = false
+        isPaused = false
         activeInstance = this
         // Pause wake-word SpeechRecognizer so there are ZERO beeps and ZERO mic clashes!
         MayaWakeService.setPausedForLive(true)
         executor = MayaActionExecutor(this)
-        audioPlayer = MayaAudioPlayer()
+        audioPlayer = MayaAudioPlayer.shared.also { it.requestFocus(this) }
         try {
             val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
             if (am.mode != android.media.AudioManager.MODE_NORMAL) am.mode = android.media.AudioManager.MODE_NORMAL
@@ -138,8 +138,8 @@ class MayaLiveService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_PAUSE -> {
-                pausedState = intent.getBooleanExtra("paused", false)
-                if (pausedState) audioPlayer?.stopAndFlush()
+                isPaused = intent.getBooleanExtra("paused", false)
+                if (isPaused) audioPlayer?.stopAndFlush()
                 return START_STICKY
             }
             else -> {
@@ -186,7 +186,6 @@ class MayaLiveService : Service() {
 
         setupComplete = false
         MayaOverlayService.setHudState(this, "think")
-        MayaOverlayService.updateSubtitle(this, "Connecting...")
 
         val req = Request.Builder().url(url).build()
         ws = client.newWebSocket(req, object : WebSocketListener() {
@@ -332,10 +331,6 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
             if (obj.has("setupComplete")) {
                 setupComplete = true
                 MayaOverlayService.setHudState(this, "listen")
-                MayaOverlayService.updateSubtitle(this, "Listening...")
-                mainHandler.postDelayed({
-                    if (currentSubtitle.isEmpty()) MayaOverlayService.updateSubtitle(this, "")
-                }, 1400L)
                 // Slight 240ms settle after startForeground so WebView mic is 100% released -> ZERO mic conflict!
                 mainHandler.postDelayed({ if (!destroyed) startMicCapture() }, 240L)
                 if (wantAutoGreet) {
@@ -371,7 +366,8 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
                         val inline = p.optJSONObject("inlineData")
                         val mime = inline?.optString("mimeType", "").orEmpty()
                         val data = inline?.optString("data", "").orEmpty()
-                        if (mime.startsWith("audio/pcm") && data.isNotEmpty()) {
+                        if (mime.lowercase().contains("audio") && data.isNotEmpty()) {
+                            audioPlayer?.requestFocus(this)
                             audioPlayer?.enqueueBase64Pcm(data)
                         }
                     }
@@ -648,15 +644,13 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
                     val read = try { rec.read(buf, 0, buf.size) } catch (_: Throwable) { -1 }
                     if (read <= 0) break
                     val speakingSelf = !useRawMic && (audioPlayer?.isRecentlyPlaying(420L) == true)
-                    if (!pausedState && setupComplete && !speakingSelf) {
+                    if (!isPaused && setupComplete && !speakingSelf) {
                         val b64 = Base64.encodeToString(buf, 0, read, Base64.NO_WRAP)
                         val chunk = JSONObject().put(
                             "realtimeInput", JSONObject().put(
-                                "mediaChunks", JSONArray().put(
-                                    JSONObject()
-                                        .put("mimeType", "audio/pcm;rate=16000")
-                                        .put("data", b64)
-                                )
+                                "audio", JSONObject()
+                                    .put("data", b64)
+                                    .put("mimeType", "audio/pcm;rate=16000")
                             )
                         )
                         ws?.send(chunk.toString())

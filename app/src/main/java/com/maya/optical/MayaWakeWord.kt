@@ -134,21 +134,21 @@ class MayaWakeWord(
                 preRoll.addLast(chunk)
                 if (preRoll.size > 3) preRoll.removeFirst()
 
-                if (rms > 650.0) {
+                if (rms > 240.0) {
                     // Speech detected! Record up to 1.6s (stopping early after 400ms silence)
                     val pcmOut = ByteArrayOutputStream()
                     for (pre in preRoll) pcmOut.write(pre)
                     preRoll.clear()
                     var silentFrames = 0
                     var speechFrames = 1
-                    for (f in 0 until 15) {
+                    for (f in 0 until 20) {
                         if (!running.get() || !enabled || isLiveBusy()) break
                         val r2 = try { rec.read(buf, 0, buf.size) } catch (_: Throwable) { -1 }
                         if (r2 <= 0) break
                         val c2 = buf.copyOf(r2)
                         pcmOut.write(c2)
                         val rms2 = calcRms(c2)
-                        if (rms2 > 500.0) {
+                        if (rms2 > 180.0) {
                             speechFrames++
                             silentFrames = 0
                         } else {
@@ -158,7 +158,7 @@ class MayaWakeWord(
                     }
                     if (speechFrames >= 2 && !isLiveBusy()) {
                         val pcm = pcmOut.toByteArray()
-                        if (pcm.size >= 9600 && checkWakeWithGemini(pcm, sampleRate)) {
+                        if (pcm.size >= 6400 && checkWakeWithGemini(pcm, sampleRate)) {
                             val now = System.currentTimeMillis()
                             if (now - lastWakeMs > 3000L) {
                                 lastWakeMs = now

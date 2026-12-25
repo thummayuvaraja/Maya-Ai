@@ -13,8 +13,8 @@ android {
         applicationId = "com.maya.optical"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "3.7.0-AUDIO-AND-WAKE-REALFIX"
+        versionCode = 38
+        versionName = "3.8.0-VOICE-FIXED"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }

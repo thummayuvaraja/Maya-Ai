@@ -1,25 +1,57 @@
 package com.maya.optical
 
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.Build
 import android.util.Base64
 import java.util.concurrent.Executors
 
 /**
- * Pure native Android AudioTrack 24kHz MONO PCM_16BIT MODE_STREAM loudspeaker player.
- * Forces full gain (1.0f), resumes PLAYSTATE_PLAYING reliably after flush/interrupts,
- * and eliminates silent earpiece routing on OPPO ColorOS.
+ * Shared singleton native Android AudioTrack 24kHz MONO PCM_16BIT loudspeaker player.
+ * Requests AudioFocus on USAGE_MEDIA so OPPO ColorOS NEVER auto-mutes background playback!
  */
 class MayaAudioPlayer {
+
+    companion object {
+        val shared: MayaAudioPlayer by lazy { MayaAudioPlayer() }
+    }
+
     private val sampleRate = 24000
     private val executor = Executors.newSingleThreadExecutor()
     private var track: AudioTrack? = null
+    private var focusGranted = false
     @Volatile var lastAudioWriteMs: Long = 0L
         private set
 
-    fun isRecentlyPlaying(tailMs: Long = 450L): Boolean =
+    fun isRecentlyPlaying(tailMs: Long = 380L): Boolean =
         (System.currentTimeMillis() - lastAudioWriteMs) < tailMs
+
+    fun requestFocus(ctx: Context) {
+        if (focusGranted) return
+        try {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (am.mode != AudioManager.MODE_NORMAL) am.mode = AudioManager.MODE_NORMAL
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .build()
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            }
+            focusGranted = true
+        } catch (_: Throwable) {}
+    }
 
     private fun ensureTrack(): AudioTrack {
         track?.let {
@@ -90,14 +122,7 @@ class MayaAudioPlayer {
     }
 
     fun release() {
-        lastAudioWriteMs = 0L
-        executor.execute {
-            try {
-                track?.stop()
-                track?.release()
-            } catch (_: Throwable) {}
-            track = null
-        }
-        executor.shutdown()
+        // Keep shared singleton alive across Activity <-> Service handoffs; just flush cleanly!
+        stopAndFlush()
     }
 }
