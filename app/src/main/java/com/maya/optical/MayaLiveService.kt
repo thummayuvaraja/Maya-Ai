@@ -267,6 +267,8 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
             .put(fnDecl("take_screenshot", "Take a screenshot of the current screen.", emptyMap()))
             .put(fnDecl("pinch_zoom", "Pinch zoom in or out on maps, photos, or documents.", mapOf("zoom_in" to "true to zoom in, false to zoom out")))
             .put(fnDecl("drag_and_drop", "Drag from (x1,y1) to (x2,y2) on screen (e.g. moving widgets or sliders).", mapOf("x1" to "Start X", "y1" to "Start Y", "x2" to "End X", "y2" to "End Y")))
+            .put(fnDecl("vision_tap", "Visually see the screen pixels and tap ANY button/icon even inside Unity games (Free Fire MAX), custom apps, or when tap_text fails.", mapOf("target" to "Visual description or text of the button to tap, e.g. yellow UPDATE button, Turn on button, Follow button")))
+            .put(fnDecl("uninstall_app", "Open the system uninstall dialog for an app (e.g. old Maya app).", mapOf("app_name" to "App name to uninstall")))
 
         val setup = JSONObject().put(
             "setup", JSONObject()
@@ -521,7 +523,7 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
                             "tap" -> svc.tap(x, y)
                             "double_tap" -> svc.doubleTap(x, y)
                             "long_press" -> svc.longPress(x, y)
-                            "tap_text" -> svc.tapByText(arg)
+                            "tap_text" -> svc.tapByText(arg) || svc.visionTap(arg).optBoolean("ok")
                             "scroll" -> svc.scroll(arg.ifBlank { "down" })
                             "type" -> svc.typeText(arg, true)
                             "back", "home", "recents", "notifications", "quick_settings", "close_panel", "split_screen" -> svc.globalNav(type)
@@ -588,6 +590,8 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
                 "lookup_contact" -> executor.lookupContact(args.optString("name", ""))
                 "take_screenshot" -> JSONObject().put("ok", svc?.takeScreenshotNow() ?: false)
                 "pinch_zoom" -> JSONObject().put("ok", svc?.pinchZoom(args.optString("zoom_in", "true").lowercase() != "false") ?: false)
+                "vision_tap" -> svc?.visionTap(args.optString("target", "")) ?: JSONObject().put("ok", false)
+                "uninstall_app" -> executor.uninstallApp(args.optString("app_name", ""))
                 "drag_and_drop" -> JSONObject().put("ok", svc?.dragAndDrop(
                     args.optString("x1", "540").toFloatOrNull() ?: 540f,
                     args.optString("y1", "960").toFloatOrNull() ?: 960f,

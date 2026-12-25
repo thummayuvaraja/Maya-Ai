@@ -93,6 +93,12 @@ class MayaOverlayService : Service() {
             }
         }
 
+        fun setPassThroughTemporarily(durationMs: Long = 380L) {
+            activeService?.let { svc ->
+                svc.postUi { svc.makeRingPassThrough(durationMs) }
+            }
+        }
+
         fun showGuide(ctx: Context, x: Float, y: Float, radius: Float, label: String) {
             activeService?.let { svc ->
                 svc.postUi {
@@ -216,6 +222,7 @@ class MayaOverlayService : Service() {
 
     private lateinit var wm: WindowManager
     private var rootWrap: LinearLayout? = null
+    private var rootParams: WindowManager.LayoutParams? = null
     private var ringView: OpticalRingOverlayView? = null
     private var subtitleBox: TextView? = null
     private var guideView: View? = null
@@ -280,6 +287,19 @@ class MayaOverlayService : Service() {
         handler.removeCallbacks(autoOffRunnable)
         handler.postDelayed(autoOffRunnable, AUTO_OFF_MS)
         return START_STICKY
+    }
+
+    private fun makeRingPassThrough(durationMs: Long) {
+        val rw = rootWrap ?: return
+        val rp = rootParams ?: return
+        rp.flags = rp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        try { wm.updateViewLayout(rw, rp) } catch (_: Throwable) {}
+        handler.postDelayed({
+            val rw2 = rootWrap ?: return@postDelayed
+            val rp2 = rootParams ?: return@postDelayed
+            rp2.flags = rp2.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            try { wm.updateViewLayout(rw2, rp2) } catch (_: Throwable) {}
+        }, durationMs)
     }
 
     private fun applyForegroundVisibility() {
@@ -427,15 +447,11 @@ class MayaOverlayService : Service() {
                             lastTapMs = now
                             handler.postDelayed({
                                 if (lastTapMs == now) {
+                                    // Never pause Maya on stray taps — only wake if idle! Say 'Close Maya' or 'Pause' to stop.
                                     if (!MayaLiveService.isRunning && !appInForeground) {
                                         isPaused = false
                                         refreshOrbVisuals()
                                         MayaLiveService.start(this@MayaOverlayService, autoGreet = false)
-                                    } else {
-                                        isPaused = !isPaused
-                                        refreshOrbVisuals()
-                                        onTogglePauseFromOverlay?.invoke(isPaused)
-                                        MayaLiveService.updatePaused(isPaused)
                                     }
                                 }
                             }, 330L)
@@ -450,6 +466,7 @@ class MayaOverlayService : Service() {
         try {
             wm.addView(outer, params)
             rootWrap = outer
+            rootParams = params
             ensurePcCursor()
             refreshOrbVisuals()
             applyForegroundVisibility()

@@ -228,7 +228,7 @@ class MayaWakeWord(
                         .put(JSONObject().put("text", "Did the speaker say 'Hey Maya', 'Hi Maya', 'Hello Maya', or 'Maya'? Reply ONLY YES or NO."))
                     )
                 ))
-                .put("generationConfig", JSONObject().put("maxOutputTokens", 4).put("temperature", 0.0))
+                .put("generationConfig", JSONObject().put("maxOutputTokens", 12).put("temperature", 0.0).put("thinkingConfig", JSONObject().put("thinkingBudget", 0)))
 
             val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${URLEncoder.encode(apiKey, "UTF-8")}"
             val req = Request.Builder()

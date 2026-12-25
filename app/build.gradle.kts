@@ -13,8 +13,8 @@ android {
         applicationId = "com.maya.optical"
         minSdk = 26
         targetSdk = 35
-        versionCode = 38
-        versionName = "3.8.0-VOICE-FIXED"
+        versionCode = 39
+        versionName = "3.9.0-PRECISION-OPERATOR"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }

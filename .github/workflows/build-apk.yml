@@ -1,4 +1,4 @@
-name: Build Maya Optical v3.8 VOICE FIXED APK
+name: Build Maya Optical v3.9 PRECISION OPERATOR APK
 
 on:
   push:
@@ -39,8 +39,8 @@ jobs:
         run: |
           VC=$(grep -oP 'versionCode\s*=\s*\K\d+' app/build.gradle.kts | head -n1)
           VN=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1)
-          echo "code=${VC:-38}" >> $GITHUB_OUTPUT
-          echo "name=${VN:-3.8.0-VOICE-FIXED}" >> $GITHUB_OUTPUT
+          echo "code=${VC:-39}" >> $GITHUB_OUTPUT
+          echo "name=${VN:-3.9.0-PRECISION-OPERATOR}" >> $GITHUB_OUTPUT
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4

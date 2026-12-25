@@ -44,7 +44,8 @@ class MayaActionExecutor(private val ctx: Context) {
         fun launchPrimaryPackage(pkg: String, labelOverride: String? = null): JSONObject? {
             return try {
                 val la = ctx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as android.content.pm.LauncherApps
-                val primaryUser = android.os.Process.myUserHandle()
+                val um = ctx.getSystemService(Context.USER_SERVICE) as android.os.UserManager
+                val primaryUser = um.userProfiles.firstOrNull() ?: android.os.Process.myUserHandle()
                 val acts = la.getActivityList(pkg, primaryUser)
                 val first = acts.firstOrNull() ?: return null
                 MayaAccessibilityService.instance?.closeSystemPanel()
@@ -62,10 +63,16 @@ class MayaActionExecutor(private val ctx: Context) {
             }
         }
 
+        if (q == "maya" || q == "maya ai" || q == "maya optical") {
+            return launchPrimaryPackage(ctx.packageName, "Maya")
+                ?: JSONObject().put("ok", false).put("error", "Could not open Maya")
+        }
+
         // Canonical primary package shortcuts (including OPPO ColorOS Notes/Notepad!)
         if (!wantClone) {
             val canonicalPkgs = when {
                 q == "instagram" || q == "insta" -> listOf("com.instagram.android")
+                q == "google" -> listOf("com.google.android.googlequicksearchbox")
                 q == "whatsapp" -> listOf("com.whatsapp")
                 q == "youtube" -> listOf("com.google.android.youtube")
                 q.contains("notepad") || q == "notes" || q == "note" -> listOf(
@@ -200,11 +207,26 @@ class MayaActionExecutor(private val ctx: Context) {
                     ctx.startActivity(i)
                     JSONObject().put("ok", true).put("app", "Play Store").put("query", query)
                 }
-                a == "google" || a == "chrome" || a == "browser" || a == "web" -> {
+                a == "google" -> {
+                    try {
+                        val i = Intent(android.app.SearchManager.ACTION_WEB_SEARCH)
+                            .putExtra(android.app.SearchManager.QUERY, query)
+                            .setPackage("com.google.android.googlequicksearchbox")
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        ctx.startActivity(i)
+                        JSONObject().put("ok", true).put("app", "Google App").put("query", query)
+                    } catch (_: Throwable) {
+                        val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$enc"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        ctx.startActivity(i)
+                        JSONObject().put("ok", true).put("app", "Google").put("query", query)
+                    }
+                }
+                a == "chrome" || a == "browser" || a == "web" -> {
                     val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$enc"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     ctx.startActivity(i)
-                    JSONObject().put("ok", true).put("app", "Google").put("query", query)
+                    JSONObject().put("ok", true).put("app", "Chrome").put("query", query)
                 }
                 else -> {
                     // First priority: stay inside current app or open the requested app and search natively inside it!
@@ -374,10 +396,22 @@ class MayaActionExecutor(private val ctx: Context) {
                 Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, (pct * 255) / 100)
                 JSONObject().put("ok", true).put("brightness", pct)
             } else {
-                val i = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${ctx.packageName}"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                ctx.startActivity(i)
-                JSONObject().put("ok", false).put("error", "Grant Modify System Settings permission for direct brightness.")
+                // Hands-free fallback: pull down Quick Settings and drag brightness bar visually!
+                val svc = MayaAccessibilityService.instance
+                if (svc != null) {
+                    svc.globalNav("quick_settings")
+                    try { Thread.sleep(650) } catch (_: Throwable) {}
+                    val dm = ctx.resources.displayMetrics
+                    val y = dm.heightPixels * 0.42f
+                    val targetX = dm.widthPixels * (0.14f + (pct / 100f) * 0.72f)
+                    svc.tap(targetX, y, "BRIGHT $pct%")
+                    JSONObject().put("ok", true).put("brightness", pct).put("viaQuickSettings", true)
+                } else {
+                    val i = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(i)
+                    JSONObject().put("ok", false).put("error", "Grant Modify System Settings permission for direct brightness.")
+                }
             }
         } catch (e: Exception) {
             JSONObject().put("ok", false).put("error", e.message ?: "Brightness failed")
@@ -492,5 +526,20 @@ class MayaActionExecutor(private val ctx: Context) {
         } catch (e: Exception) {
             JSONObject().put("ok", false).put("error", e.message ?: "Health check failed")
         }
+    }
+
+    fun uninstallApp(appName: String): JSONObject {
+        val q = appName.trim().lowercase()
+        val pm = ctx.packageManager
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = pm.queryIntentActivities(launcher, 0).filter { it.activityInfo.packageName != ctx.packageName }
+        val hit = apps.firstOrNull {
+            val lbl = it.loadLabel(pm).toString().lowercase()
+            lbl == q || lbl.contains(q)
+        } ?: return JSONObject().put("ok", false).put("error", "App not found: $appName")
+        val pkg = hit.activityInfo.packageName
+        val i = Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ctx.startActivity(i)
+        return JSONObject().put("ok", true).put("uninstallDialogOpened", hit.loadLabel(pm).toString())
     }
 }

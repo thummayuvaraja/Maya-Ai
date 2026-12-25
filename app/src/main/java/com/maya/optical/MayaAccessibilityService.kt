@@ -12,6 +12,8 @@ import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
 class MayaAccessibilityService : AccessibilityService() {
@@ -135,6 +137,7 @@ class MayaAccessibilityService : AccessibilityService() {
 
     fun tap(x: Float, y: Float, label: String = "TAP"): Boolean {
         if (!ensureSafe()) return false
+        MayaOverlayService.setPassThroughTemporarily(420L)
         MayaOverlayService.showCursor(this, x, y, label)
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0, 55)
@@ -151,6 +154,7 @@ class MayaAccessibilityService : AccessibilityService() {
 
     fun doubleTap(x: Float, y: Float, label: String = "2x TAP"): Boolean {
         if (!ensureSafe()) return false
+        MayaOverlayService.setPassThroughTemporarily(480L)
         MayaOverlayService.showCursor(this, x, y, label)
         val p1 = Path().apply { moveTo(x, y) }
         val p2 = Path().apply { moveTo(x, y) }
@@ -161,6 +165,7 @@ class MayaAccessibilityService : AccessibilityService() {
 
     fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 280, label: String = "SCROLL"): Boolean {
         if (!ensureSafe()) return false
+        MayaOverlayService.setPassThroughTemporarily(durationMs + 240L)
         MayaOverlayService.showCursorSwipe(this, x1, y1, x2, y2, durationMs, label)
         val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
         val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
@@ -200,32 +205,43 @@ class MayaAccessibilityService : AccessibilityService() {
         val q = query.trim().lowercase()
         val roots = getAllInteractiveRoots()
         if (roots.isEmpty()) return false
+        var clickableExact: AccessibilityNodeInfo? = null
         var exactNode: AccessibilityNodeInfo? = null
-        var partialNode: AccessibilityNodeInfo? = null
+        var bestPartial: AccessibilityNodeInfo? = null
+        var bestPartialLen = Int.MAX_VALUE
 
         fun search(n: AccessibilityNodeInfo?) {
-            if (n == null || exactNode != null) return
+            if (n == null || clickableExact != null) return
             if (n.isVisibleToUser) {
                 val txt = n.text?.toString()?.trim()?.lowercase().orEmpty()
                 val desc = n.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
                 val vid = n.viewIdResourceName?.substringAfterLast("/")?.lowercase().orEmpty()
                 if (txt == q || desc == q) {
-                    exactNode = n
-                    return
-                }
-                if (partialNode == null && (
-                        (txt.isNotEmpty() && txt.contains(q)) ||
-                        (desc.isNotEmpty() && desc.contains(q)) ||
-                        (vid.isNotEmpty() && vid.contains(q))
-                    )
+                    if (n.isClickable) {
+                        clickableExact = n
+                        return
+                    }
+                    if (exactNode == null) exactNode = n
+                } else if (
+                    (txt.isNotEmpty() && txt.contains(q)) ||
+                    (desc.isNotEmpty() && desc.contains(q)) ||
+                    (vid.isNotEmpty() && vid.contains(q))
                 ) {
-                    partialNode = n
+                    val len = minOf(
+                        if (txt.contains(q)) txt.length else 999,
+                        if (desc.contains(q)) desc.length else 999,
+                        if (vid.contains(q)) vid.length + 20 else 999
+                    )
+                    if (len < bestPartialLen) {
+                        bestPartialLen = len
+                        bestPartial = n
+                    }
                 }
             }
             for (i in 0 until n.childCount) search(n.getChild(i))
         }
-        for (r in roots) { search(r); if (exactNode != null) break }
-        val hit = exactNode ?: partialNode ?: return false
+        for (r in roots) { search(r); if (clickableExact != null) break }
+        val hit = clickableExact ?: exactNode ?: bestPartial ?: return false
         return clickNodeWithCursor(hit, query.uppercase().take(12))
     }
 
@@ -410,7 +426,22 @@ class MayaAccessibilityService : AccessibilityService() {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        val typed = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        var typed = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        try { Thread.sleep(140) } catch (_: Throwable) {}
+        val curTxt = target.text?.toString().orEmpty()
+        if (!typed || (text.length >= 2 && !curTxt.lowercase().contains(text.take(3).lowercase()))) {
+            try {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("MayaInput", text))
+                target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                val sel = Bundle().apply {
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, curTxt.length)
+                }
+                if (curTxt.isNotEmpty()) target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel)
+                typed = target.performAction(AccessibilityNodeInfo.ACTION_PASTE) || typed
+            } catch (_: Throwable) {}
+        }
         if (typed && submit) {
             try { Thread.sleep(200) } catch (_: Throwable) {}
             var sent = false
@@ -773,5 +804,103 @@ class MayaAccessibilityService : AccessibilityService() {
         val nextText = if (op == "clear") "" else (existing + (if (existing.isNotEmpty() && !existing.endsWith(" ")) " " else "") + extra)
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, nextText) }
         return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    /**
+     * Android 11+ Visual Vision Tap (Zero MediaProjection popup!):
+     * Captures live screen pixels via AccessibilityService.takeScreenshot(), asks Gemini 2.5 Flash
+     * (thinkingBudget=0) for the exact 0-1000 normalized center of targetDesc, glides cursor & taps it!
+     * Solves Unity games (Free Fire MAX UPDATE button), Phone Manager, Uber, Rapido, and Instagram!
+     */
+    fun visionTap(targetDesc: String): JSONObject {
+        if (!ensureSafe()) return JSONObject().put("ok", false).put("blocked", true)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return JSONObject().put("ok", false).put("error", "Vision tap requires Android 11+")
+        }
+        val apiKey = getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
+            .getString("api_key", "")?.trim().orEmpty()
+        if (apiKey.isBlank()) return JSONObject().put("ok", false).put("error", "Missing API key")
+
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var capturedBmp: android.graphics.Bitmap? = null
+        try {
+            takeScreenshot(
+                android.view.Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        try {
+                            val hw = android.graphics.Bitmap.wrapHardwareBuffer(
+                                screenshot.hardwareBuffer, screenshot.colorSpace
+                            )
+                            if (hw != null) {
+                                capturedBmp = hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                                hw.recycle()
+                            }
+                            screenshot.hardwareBuffer.close()
+                        } catch (_: Throwable) {}
+                        latch.countDown()
+                    }
+                    override fun onFailure(errorCode: Int) {
+                        latch.countDown()
+                    }
+                }
+            )
+            latch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (_: Throwable) {}
+
+        val bmp = capturedBmp ?: return JSONObject().put("ok", false).put("error", "Screen capture unavailable")
+        return try {
+            val scale = 540f / maxOf(bmp.width, bmp.height).coerceAtLeast(1)
+            val sw = (bmp.width * scale).toInt().coerceAtLeast(120)
+            val sh = (bmp.height * scale).toInt().coerceAtLeast(120)
+            val small = android.graphics.Bitmap.createScaledBitmap(bmp, sw, sh, true)
+            bmp.recycle()
+            val baos = java.io.ByteArrayOutputStream()
+            small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 72, baos)
+            small.recycle()
+            val b64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+
+            val prompt = "Find the exact center of the UI button or element matching: '" + targetDesc + "'. " +
+                "Return ONLY compact JSON with 0-1000 normalized coordinates (x=0 left to 1000 right, y=0 top to 1000 bottom): " +
+                "{\"found\":true,\"x\":500,\"y\":500} or {\"found\":false}."
+            val body = JSONObject()
+                .put("contents", JSONArray().put(
+                    JSONObject().put("parts", JSONArray()
+                        .put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", b64)))
+                        .put(JSONObject().put("text", prompt))
+                    )
+                ))
+                .put("generationConfig", JSONObject()
+                    .put("maxOutputTokens", 48)
+                    .put("temperature", 0.0)
+                    .put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                )
+
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" +
+                java.net.URLEncoder.encode(apiKey, "UTF-8")
+            val reqBody = body.toString().toRequestBody("application/json".toMediaType())
+            val req = okhttp3.Request.Builder().url(url).post(reqBody).build()
+            val raw = client.newCall(req).execute().use { it.body?.string().orEmpty() }
+            val m = Regex("\\{[^{}]*\"found\"[^{}]*\\}").find(raw)?.value
+                ?: return JSONObject().put("ok", false).put("error", "Element not visually found")
+            val parsed = JSONObject(m)
+            if (!parsed.optBoolean("found", false)) {
+                return JSONObject().put("ok", false).put("found", false)
+            }
+            val nx = parsed.optDouble("x", -1.0).coerceIn(0.0, 1000.0)
+            val ny = parsed.optDouble("y", -1.0).coerceIn(0.0, 1000.0)
+            val dm = resources.displayMetrics
+            val px = ((nx / 1000.0) * dm.widthPixels).toFloat()
+            val py = ((ny / 1000.0) * dm.heightPixels).toFloat()
+            val tapped = tap(px, py, targetDesc.uppercase().take(12))
+            JSONObject().put("ok", tapped).put("x", px.toInt()).put("y", py.toInt()).put("vision", true)
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("error", e.message ?: "Vision tap failed")
+        }
     }
 }
