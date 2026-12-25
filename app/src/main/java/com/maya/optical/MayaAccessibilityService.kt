@@ -903,4 +903,88 @@ class MayaAccessibilityService : AccessibilityService() {
             JSONObject().put("ok", false).put("error", e.message ?: "Vision tap failed")
         }
     }
+
+    /**
+     * Silent Android 11-17 Live Screen Frame Capture (Zero MediaProjection popup!).
+     * Captures a 480px JPEG frame for continuous 1fps Skydive-style live vision streaming.
+     * Automatically skips banking/UPI/password apps via ensureSafe().
+     */
+    fun captureLiveFrameBase64(): String? {
+        if (!ensureSafe()) return null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var capturedBmp: android.graphics.Bitmap? = null
+        try {
+            takeScreenshot(
+                android.view.Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        try {
+                            val hw = android.graphics.Bitmap.wrapHardwareBuffer(
+                                screenshot.hardwareBuffer, screenshot.colorSpace
+                            )
+                            if (hw != null) {
+                                capturedBmp = hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                                hw.recycle()
+                            }
+                            screenshot.hardwareBuffer.close()
+                        } catch (_: Throwable) {}
+                        latch.countDown()
+                    }
+                    override fun onFailure(errorCode: Int) {
+                        latch.countDown()
+                    }
+                }
+            )
+            latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: Throwable) {}
+
+        val bmp = capturedBmp ?: return null
+        return try {
+            val scale = 480f / maxOf(bmp.width, bmp.height).coerceAtLeast(1)
+            val sw = (bmp.width * scale).toInt().coerceAtLeast(120)
+            val sh = (bmp.height * scale).toInt().coerceAtLeast(120)
+            val small = android.graphics.Bitmap.createScaledBitmap(bmp, sw, sh, true)
+            bmp.recycle()
+            val baos = java.io.ByteArrayOutputStream()
+            small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 64, baos)
+            small.recycle()
+            android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+        } catch (_: Throwable) {
+            try { bmp.recycle() } catch (_: Throwable) {}
+            null
+        }
+    }
+
+    /** Direct Skydive-style 0-1000 normalized visual coordinate actions */
+    fun tapNormalized(nx: Float, ny: Float, label: String = "TAP"): Boolean {
+        val dm = resources.displayMetrics
+        val px = (nx.coerceIn(0f, 1000f) / 1000f) * dm.widthPixels
+        val py = (ny.coerceIn(0f, 1000f) / 1000f) * dm.heightPixels
+        return tap(px, py, label)
+    }
+
+    fun doubleTapNormalized(nx: Float, ny: Float, label: String = "2x TAP"): Boolean {
+        val dm = resources.displayMetrics
+        val px = (nx.coerceIn(0f, 1000f) / 1000f) * dm.widthPixels
+        val py = (ny.coerceIn(0f, 1000f) / 1000f) * dm.heightPixels
+        return doubleTap(px, py, label)
+    }
+
+    fun longPressNormalized(nx: Float, ny: Float): Boolean {
+        val dm = resources.displayMetrics
+        val px = (nx.coerceIn(0f, 1000f) / 1000f) * dm.widthPixels
+        val py = (ny.coerceIn(0f, 1000f) / 1000f) * dm.heightPixels
+        return longPress(px, py)
+    }
+
+    fun swipeNormalized(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 300L): Boolean {
+        val dm = resources.displayMetrics
+        val px1 = (x1.coerceIn(0f, 1000f) / 1000f) * dm.widthPixels
+        val py1 = (y1.coerceIn(0f, 1000f) / 1000f) * dm.heightPixels
+        val px2 = (x2.coerceIn(0f, 1000f) / 1000f) * dm.widthPixels
+        val py2 = (y2.coerceIn(0f, 1000f) / 1000f) * dm.heightPixels
+        return swipe(px1, py1, px2, py2, durationMs, "SWIPE")
+    }
 }

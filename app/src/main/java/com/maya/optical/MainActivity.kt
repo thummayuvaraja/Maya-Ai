@@ -66,6 +66,7 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (tryInstantFloatingAssistWake(intent)) { finish(); return }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         executor = MayaActionExecutor(this)
         callGuard = MayaCallAudioGuard(
@@ -207,8 +208,27 @@ class MainActivity : AppCompatActivity() {
         if (needed.isNotEmpty()) permLauncher.launch(needed.toTypedArray())
     }
 
+    private fun tryInstantFloatingAssistWake(intent: Intent?): Boolean {
+        if (intent?.action != Intent.ACTION_ASSIST) return false
+        val hasKey = !getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
+            .getString("api_key", "")?.trim().isNullOrBlank()
+        if (hasKey && Settings.canDrawOverlays(this)) {
+            MayaSfx.playChime()
+            MayaOverlayService.userHidOverlay = false
+            MayaOverlayService.setHiddenForAppForeground(this, false)
+            MayaOverlayService.start(this)
+            MayaOverlayService.setCursorVisible(this, true)
+            MayaOverlayService.setPausedState(this, false)
+            MayaLiveService.start(this, autoGreet = true)
+            moveTaskToBack(true)
+            return true
+        }
+        return false
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (tryInstantFloatingAssistWake(intent)) return
         if (intent.action == Intent.ACTION_ASSIST || intent.getBooleanExtra("auto_listen", false)) {
             webView.evaluateJavascript("window.onNativeWakeMaya && window.onNativeWakeMaya();", null)
         }
@@ -224,7 +244,7 @@ class MainActivity : AppCompatActivity() {
         }
         // Auto-arm persistent silent "Hey Maya" Wake Word from foreground (default ON once mic granted)
         val prefs = getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
-        val wakeWanted = prefs.getBoolean("wake_enabled", true)
+        val wakeWanted = prefs.getBoolean("wake_enabled", false)
         if (wakeWanted && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && !MayaWakeService.running) {
             MayaWakeService.start(this)
         }
@@ -651,7 +671,12 @@ class MainActivity : AppCompatActivity() {
                             "tap_text" -> svc?.tapByText(arg)
                             "type" -> svc?.typeText(arg, step.optBoolean("submit", true))
                             "scroll" -> svc?.scroll(arg.ifBlank { "down" })
-                            "back", "home", "notifications", "quick_settings", "close_panel" -> svc?.globalNav(act)
+                            "home" -> {
+                                try {
+                                    startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                } catch (_: Throwable) { svc?.globalNav("home") }
+                            }
+                            "back", "recents", "notifications", "quick_settings", "close_panel", "split_screen" -> svc?.globalNav(act)
                             "clear_notifications" -> svc?.openAndClearNotificationsNow()
                             "close_recent_apps" -> svc?.closeRecentAppsNow()
                             "scroll_to_text" -> svc?.scrollToText(arg, 18, false)
