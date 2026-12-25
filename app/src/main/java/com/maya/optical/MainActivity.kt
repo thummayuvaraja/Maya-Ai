@@ -531,6 +531,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun syncWorkingLiveModel(modelName: String) {
+            if (modelName.isNotBlank()) {
+                getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
+                    .edit().putString("live_model", modelName.trim()).apply()
+            }
+        }
+
+        @JavascriptInterface
         fun setWebLiveActive(active: Boolean) {
             webLiveActive = active
             webLiveRunning = active

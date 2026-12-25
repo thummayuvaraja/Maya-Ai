@@ -271,6 +271,8 @@ class MayaOverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            userHidOverlay = true
+            MayaLiveService.stop(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -707,6 +709,16 @@ class MayaOverlayService : Service() {
     }
 
     private fun buildNotif(): Notification {
+        val openPi = android.app.PendingIntent.getActivity(
+            this, 1011,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+        )
+        val closePi = android.app.PendingIntent.getService(
+            this, 1012,
+            Intent(this, MayaOverlayService::class.java).setAction(ACTION_STOP),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+        )
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CH_ID)
         } else {
@@ -714,8 +726,10 @@ class MayaOverlayService : Service() {
         }
         return builder
             .setContentTitle("Maya Optical Ring Active")
-            .setContentText("Tap to pause, double-tap to open, long-press to close.")
+            .setContentText("Tap to open Maya, or Close to hide.")
             .setSmallIcon(R.drawable.ic_tile_maya)
+            .setContentIntent(openPi)
+            .addAction(Notification.Action.Builder(null, "Close", closePi).build())
             .setOngoing(true)
             .build()
     }

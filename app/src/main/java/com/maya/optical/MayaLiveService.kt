@@ -47,13 +47,13 @@ class MayaLiveService : Service() {
         private const val CH_ID = "maya_live_bg_ch"
 
         @Volatile var isRunning: Boolean = false
-        @Volatile var isPaused: Boolean = false
+        @Volatile private var pausedState: Boolean = false
         @Volatile private var activeInstance: MayaLiveService? = null
 
         private val MODEL_CANDIDATES = listOf(
+            "models/gemini-2.5-flash-native-audio-preview-12-2025",
             "models/gemini-live-1",
-            "models/gemini-4-live",
-            "models/gemini-2.5-flash-native-audio-preview-12-2025"
+            "models/gemini-4-live"
         )
 
         fun start(ctx: Context, autoGreet: Boolean = false): Boolean {
@@ -78,7 +78,7 @@ class MayaLiveService : Service() {
         }
 
         fun updatePaused(paused: Boolean) {
-            isPaused = paused
+            pausedState = paused
             if (paused) activeInstance?.audioPlayer?.stopAndFlush()
         }
     }
@@ -108,7 +108,7 @@ class MayaLiveService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
-        isPaused = false
+        pausedState = false
         activeInstance = this
         // Pause wake-word SpeechRecognizer so there are ZERO beeps and ZERO mic clashes!
         MayaWakeService.setPausedForLive(true)
@@ -127,12 +127,14 @@ class MayaLiveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                MayaOverlayService.userHidOverlay = true
+                MayaOverlayService.stop(this)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_PAUSE -> {
-                isPaused = intent.getBooleanExtra("paused", false)
-                if (isPaused) audioPlayer?.stopAndFlush()
+                pausedState = intent.getBooleanExtra("paused", false)
+                if (pausedState) audioPlayer?.stopAndFlush()
                 return START_STICKY
             }
             else -> {
@@ -167,12 +169,19 @@ class MayaLiveService : Service() {
             stopSelf()
             return
         }
-        val model = MODEL_CANDIDATES[modelIdx % MODEL_CANDIDATES.size]
+        val savedModel = getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
+            .getString("live_model", "")?.trim().orEmpty()
+        val orderedModels = buildList {
+            if (savedModel.isNotBlank()) add(savedModel)
+            for (m in MODEL_CANDIDATES) if (!contains(m)) add(m)
+        }
+        val model = orderedModels[modelIdx % orderedModels.size]
         val encKey = URLEncoder.encode(apiKey, "UTF-8")
         val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$encKey"
 
         setupComplete = false
         MayaOverlayService.setHudState(this, "think")
+        MayaOverlayService.updateSubtitle(this, "Connecting...")
 
         val req = Request.Builder().url(url).build()
         ws = client.newWebSocket(req, object : WebSocketListener() {
@@ -277,12 +286,15 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
     }
 
     private fun fnDecl(name: String, desc: String, props: Map<String, String>): JSONObject {
-        val pObj = JSONObject()
-        for ((k, v) in props) {
-            pObj.put(k, JSONObject().put("type", "STRING").put("description", v))
+        val obj = JSONObject().put("name", name).put("description", desc)
+        if (props.isNotEmpty()) {
+            val pObj = JSONObject()
+            for ((k, v) in props) {
+                pObj.put(k, JSONObject().put("type", "STRING").put("description", v))
+            }
+            obj.put("parameters", JSONObject().put("type", "OBJECT").put("properties", pObj))
         }
-        val params = JSONObject().put("type", "OBJECT").put("properties", pObj)
-        return JSONObject().put("name", name).put("description", desc).put("parameters", params)
+        return obj
     }
 
     private fun sendGreetingTrigger() {
@@ -603,7 +615,7 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
                 val buf = ByteArray(1600) // ~50ms low-latency chunks at 16kHz PCM16
                 while (micRunning.get() && !destroyed) {
                     val read = rec.read(buf, 0, buf.size)
-                    if (read > 0 && !isPaused && setupComplete) {
+                    if (read > 0 && !pausedState && setupComplete) {
                         val b64 = Base64.encodeToString(buf, 0, read, Base64.NO_WRAP)
                         val chunk = JSONObject().put(
                             "realtimeInput", JSONObject().put(
@@ -659,6 +671,16 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
     }
 
     private fun buildNotif(): Notification {
+        val openPi = android.app.PendingIntent.getActivity(
+            this, 1081,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopPi = android.app.PendingIntent.getService(
+            this, 1082,
+            Intent(this, MayaLiveService::class.java).setAction(ACTION_STOP),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+        )
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CH_ID)
         } else {
@@ -666,8 +688,10 @@ CRITICAL ZERO-LIE & HANDS-FREE RULES:
         }
         return builder
             .setContentTitle("Maya Live Hands-Free Active")
-            .setContentText("Say 'Close Maya' anytime to sleep.")
+            .setContentText("Tap to open Maya, or Stop to sleep.")
             .setSmallIcon(R.drawable.ic_tile_maya)
+            .setContentIntent(openPi)
+            .addAction(Notification.Action.Builder(null, "Stop", stopPi).build())
             .setOngoing(true)
             .build()
     }

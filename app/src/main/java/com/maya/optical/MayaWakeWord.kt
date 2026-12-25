@@ -13,10 +13,10 @@ import android.speech.SpeechRecognizer
 import java.util.Locale
 
 /**
- * Silent, fast wake-word listener ("Hey Maya", "Hi Maya", "Hello Maya").
- * - Uses partial results for <400ms instant wake.
- * - Silences ColorOS SpeechRecognizer start/stop beeps.
- * - Automatically yields the microphone whenever MayaLiveService or WebView live mic is active.
+ * v3.6 Always-Reliable Silent Wake Word ("Hey Maya", "Hi Maya", "Hello Maya"):
+ * - Prefers Android 13-17 On-Device SpeechRecognizer (zero beep, zero cloud block, works on Home Screen!)
+ * - Never gets stuck in a stale paused flag: checks live service state directly every cycle
+ * - Automatically yields microphone whenever MayaLiveService or in-app live mic is active
  */
 class MayaWakeWord(
     private val ctx: Context,
@@ -27,8 +27,6 @@ class MayaWakeWord(
     private val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     @Volatile var enabled: Boolean = false
         private set
-    @Volatile var pausedForLive: Boolean = false
-        private set
     private var lastWakeMs = 0L
 
     fun setEnabled(on: Boolean): Boolean {
@@ -38,7 +36,9 @@ class MayaWakeWord(
             destroyRecognizer()
             return true
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
+        val avail = SpeechRecognizer.isRecognitionAvailable(ctx) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx))
+        if (!avail) {
             enabled = false
             return false
         }
@@ -47,12 +47,13 @@ class MayaWakeWord(
     }
 
     fun setPausedForLiveSession(paused: Boolean) {
-        pausedForLive = paused
         handler.removeCallbacksAndMessages(null)
         if (paused) {
             destroyRecognizer()
+            // Re-check periodically so we ALWAYS resume automatically when live ends
+            if (enabled) handler.postDelayed({ startListeningLoop() }, 1500L)
         } else if (enabled) {
-            handler.postDelayed({ startListeningLoop() }, 700L)
+            handler.postDelayed({ startListeningLoop() }, 600L)
         }
     }
 
@@ -66,8 +67,21 @@ class MayaWakeWord(
                 low.contains("wake up maya") ||
                 low.contains("hey mya") ||
                 low.contains("hey mia") ||
+                low.contains("he maya") ||
+                low.contains("hai maya") ||
                 low == "maya"
         }
+    }
+
+    private fun isLiveBusy(): Boolean = MayaLiveService.isRunning || MainActivity.webLiveRunning
+
+    private fun createBestRecognizer(): SpeechRecognizer {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) {
+            try {
+                return SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+            } catch (_: Throwable) {}
+        }
+        return SpeechRecognizer.createSpeechRecognizer(ctx)
     }
 
     private fun muteBeepWindow(runStart: () -> Unit) {
@@ -77,7 +91,7 @@ class MayaWakeWord(
         handler.postDelayed({
             if (mutedNotif) tryUnmute(AudioManager.STREAM_NOTIFICATION)
             if (mutedSys) tryUnmute(AudioManager.STREAM_SYSTEM)
-        }, 260L)
+        }, 220L)
     }
 
     private fun tryMute(stream: Int): Boolean {
@@ -98,13 +112,17 @@ class MayaWakeWord(
     }
 
     private fun startListeningLoop() {
-        if (!enabled || pausedForLive || MayaLiveService.isRunning || MainActivity.webLiveRunning) {
+        if (!enabled) return
+        if (isLiveBusy()) {
             destroyRecognizer()
-            if (enabled) handler.postDelayed({ startListeningLoop() }, 1800L)
+            handler.postDelayed({ startListeningLoop() }, 1500L)
             return
         }
         destroyRecognizer()
-        val sr = SpeechRecognizer.createSpeechRecognizer(ctx)
+        val sr = try { createBestRecognizer() } catch (_: Throwable) {
+            handler.postDelayed({ startListeningLoop() }, 2000L)
+            return
+        }
         recognizer = sr
         sr.setRecognitionListener(object : RecognitionListener {
             override fun onPartialResults(partialResults: Bundle?) {
@@ -116,8 +134,8 @@ class MayaWakeWord(
                 val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                 if (isMayaWakePhrase(list)) {
                     triggerWake()
-                } else if (enabled && !pausedForLive) {
-                    handler.postDelayed({ startListeningLoop() }, 450L)
+                } else if (enabled) {
+                    handler.postDelayed({ startListeningLoop() }, 350L)
                 }
             }
 
@@ -125,10 +143,10 @@ class MayaWakeWord(
                 destroyRecognizer()
                 val delay = when (error) {
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                    SpeechRecognizer.ERROR_AUDIO -> 2200L
-                    else -> 800L
+                    SpeechRecognizer.ERROR_AUDIO -> 1800L
+                    else -> 600L
                 }
-                if (enabled && !pausedForLive) {
+                if (enabled) {
                     handler.postDelayed({ startListeningLoop() }, delay)
                 }
             }
@@ -143,10 +161,11 @@ class MayaWakeWord(
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L)
         }
         muteBeepWindow {
             try { sr.startListening(intent) } catch (_: Throwable) {}
@@ -157,9 +176,10 @@ class MayaWakeWord(
         val now = System.currentTimeMillis()
         if (now - lastWakeMs < 2500L) return
         lastWakeMs = now
-        pausedForLive = true
         destroyRecognizer()
         onWake()
+        // Keep checking live state so we auto-rearm once Maya goes to sleep!
+        if (enabled) handler.postDelayed({ startListeningLoop() }, 2500L)
     }
 
     private fun destroyRecognizer() {

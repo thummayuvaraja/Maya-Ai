@@ -3,6 +3,7 @@ package com.maya.optical
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -11,12 +12,12 @@ import android.os.IBinder
 
 /**
  * Persistent ForegroundService for silent "Hey Maya" / "Hi Maya" / "Hello Maya" wake word.
- * Automatically pauses while MayaLiveService or in-app WebView live session is active (zero beeps, zero mic clash),
- * and resumes automatically when Maya goes to sleep ("Close Maya").
+ * Notification is clickable (opens Maya) and includes a 1-tap "Turn Off" button so you can dismiss it anytime.
  */
 class MayaWakeService : Service() {
 
     companion object {
+        const val ACTION_STOP_WAKE = "com.maya.optical.STOP_WAKE"
         private const val CH_ID = "maya_wake_ch"
         @Volatile var running: Boolean = false
         @Volatile private var activeInstance: MayaWakeService? = null
@@ -49,12 +50,24 @@ class MayaWakeService : Service() {
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(CH_ID, "Maya Wake Word", NotificationManager.IMPORTANCE_MIN))
         }
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val openPi = PendingIntent.getActivity(
+            this, 1091, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopIntent = Intent(this, MayaWakeService::class.java).setAction(ACTION_STOP_WAKE)
+        val stopPi = PendingIntent.getService(
+            this, 1092, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CH_ID)
         else @Suppress("DEPRECATION") Notification.Builder(this)
         startForeground(109, b
-            .setContentTitle("Maya Standby — Say 'Hey Maya'")
-            .setContentText("Silent wake listener ready.")
+            .setContentTitle("Maya Ready — Say 'Hey Maya'")
+            .setContentText("Tap to open Maya, or Turn Off to dismiss.")
             .setSmallIcon(R.drawable.ic_tile_maya)
+            .setContentIntent(openPi)
+            .addAction(Notification.Action.Builder(null, "Turn Off", stopPi).build())
             .setOngoing(true)
             .build()
         )
@@ -64,14 +77,12 @@ class MayaWakeService : Service() {
             val hasKey = !getSharedPreferences("maya_prefs", Context.MODE_PRIVATE)
                 .getString("api_key", "")?.trim().isNullOrBlank()
             if (MayaOverlayService.appInForeground) {
-                // User is already inside Maya app -> wake in-app live mic
                 val i = Intent(this, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     putExtra("auto_listen", true)
                 }
                 startActivity(i)
             } else if (hasKey) {
-                // User is on Home Screen / any app -> open pure Optical Ring + color-synced cursor + live voice!
                 MayaOverlayService.setHiddenForAppForeground(this, false)
                 MayaOverlayService.start(this)
                 MayaOverlayService.setCursorVisible(this, true)
@@ -94,7 +105,14 @@ class MayaWakeService : Service() {
         }.also { it.setEnabled(true) }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP_WAKE) {
+            getSharedPreferences("maya_prefs", Context.MODE_PRIVATE).edit().putBoolean("wake_enabled", false).apply()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return START_STICKY
+    }
 
     override fun onDestroy() {
         running = false
