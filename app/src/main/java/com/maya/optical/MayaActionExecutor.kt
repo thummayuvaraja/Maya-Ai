@@ -209,7 +209,7 @@ class MayaActionExecutor(private val ctx: Context) {
                 }
                 a == "google" -> {
                     try {
-                        val i = Intent("android.intent.action.WEB_SEARCH")
+                        val i = Intent(Intent.ACTION_WEB_SEARCH)
                             .putExtra(android.app.SearchManager.QUERY, query)
                             .setPackage("com.google.android.googlequicksearchbox")
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

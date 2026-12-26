@@ -2663,6 +2663,17 @@ ${body}`); } catch (e) {} } }
               }
               result = { ok: true, savedName: nm };
             } else if (fc.name === "draw_svg_art") {
+              if (window.MayaNative && window.MayaNative.generateLiveStrokes) {
+                try {
+                  const stRes = JSON.parse(window.MayaNative.generateLiveStrokes(String(args.subject || args.prompt || "sketch")));
+                  if (stRes && stRes.ok && Array.isArray(stRes.strokes) && window.animateLiveWhiteboardStrokes) {
+                    window.animateLiveWhiteboardStrokes(stRes.subject || "Sketch", stRes.strokes);
+                    result = { ok: true, drawnLiveStrokes: stRes.strokes.length };
+                    responses.push({ id: fc.id, name: fc.name, response: { result } });
+                    continue;
+                  }
+                } catch (e) {}
+              }
               boardCard.classList.add("open");
               renderSvgOnBoard(String(args.title || "DRAWING"), String(args.svg_code || ""));
               result = { ok: true, note: "Colorful illustration drawn on Whiteboard. Confirm briefly once." };
@@ -4813,6 +4824,59 @@ ${body}`); } catch (e) {} } }
     }
     if (typeof showWhisper === "function") showWhisper(wakeOn ? "Hey Maya wake word enabled." : "Wake word turned off.", 2200);
   });
+})();
+</script>
+
+
+<script>
+(() => {
+  // v4.2 Live Stroke-by-Stroke Whiteboard Animator (Skydive "Draw elephant" style!)
+  window.animateLiveWhiteboardStrokes = function(subject, strokes) {
+    const board = document.getElementById("boardCard");
+    const title = document.getElementById("boardTitle");
+    const canvas = document.getElementById("wbCanvas");
+    if (!board || !canvas || !Array.isArray(strokes) || !strokes.length) return false;
+    board.classList.add("open");
+    board.classList.add("white-board");
+    if (title) title.textContent = "DRAWING: " + String(subject || "SKETCH").toUpperCase();
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width, h = canvas.height;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "#111827";
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    const padX = w * 0.14, drawW = w * 0.72;
+    const padY = h * 0.10, drawH = h * 0.80;
+    let sIdx = 0, pIdx = 1;
+
+    function step() {
+      if (sIdx >= strokes.length) return;
+      const st = strokes[sIdx];
+      if (!Array.isArray(st) || st.length < 2) { sIdx++; pIdx = 1; requestAnimationFrame(step); return; }
+      const p0 = st[pIdx - 1], p1 = st[pIdx];
+      const x0 = padX + (Math.max(0, Math.min(1000, p0[0])) / 1000) * drawW;
+      const y0 = padY + (Math.max(0, Math.min(1000, p0[1])) / 1000) * drawH;
+      const x1 = padX + (Math.max(0, Math.min(1000, p1[0])) / 1000) * drawW;
+      const y1 = padY + (Math.max(0, Math.min(1000, p1[1])) / 1000) * drawH;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+      pIdx++;
+      if (pIdx >= st.length) {
+        sIdx++;
+        pIdx = 1;
+        setTimeout(() => requestAnimationFrame(step), 90);
+      } else {
+        setTimeout(() => requestAnimationFrame(step), 38);
+      }
+    }
+    requestAnimationFrame(step);
+    return true;
+  };
 })();
 </script>
 

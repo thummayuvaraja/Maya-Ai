@@ -77,6 +77,12 @@ class MayaVaultAndMacros(private val ctx: Context) {
 
     fun setBridgeUrl(url: String): JSONObject {
         val clean = url.trim().ifEmpty { "http://127.0.0.1:8765/run" }
+        val allowed = clean.startsWith("http://127.0.0.1:") ||
+            clean.startsWith("http://localhost:") ||
+            clean.startsWith("https://")
+        if (!allowed) {
+            return JSONObject().put("ok", false).put("error", "Blocked insecure bridge URL (only localhost or HTTPS allowed).")
+        }
         cfgPrefs.edit().putString("bridge_url", clean).apply()
         return JSONObject().put("ok", true).put("url", clean)
     }

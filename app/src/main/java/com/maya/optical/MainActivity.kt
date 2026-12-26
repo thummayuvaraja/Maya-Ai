@@ -36,6 +36,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var executor: MayaActionExecutor
+    private lateinit var actionBrain: MayaActionBrain
     private var screenVision: MayaScreenVision? = null
     private var wakeWord: MayaWakeWord? = null
     private var callGuard: MayaCallAudioGuard? = null
@@ -69,6 +70,7 @@ class MainActivity : AppCompatActivity() {
         if (tryInstantFloatingAssistWake(intent)) { finish(); return }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         executor = MayaActionExecutor(this)
+        actionBrain = MayaActionBrain(this)
         callGuard = MayaCallAudioGuard(
             this,
             onPauseNow = { reason ->
@@ -103,9 +105,10 @@ class MainActivity : AppCompatActivity() {
         }
         // Clipboard Smart-Chip action handler
         MayaOverlayService.onSmartChipAction = { act, txt ->
-            val safe = txt.take(300).replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
+            val safeAct = JSONObject.quote(act)
+            val safeTxt = JSONObject.quote(txt.take(300))
             runOnUiThread {
-                webView.evaluateJavascript("window.onNativeSmartChip && window.onNativeSmartChip('$act', '$safe');", null)
+                webView.evaluateJavascript("window.onNativeSmartChip && window.onNativeSmartChip($safeAct, $safeTxt);", null)
             }
         }
         // Quiet Clipboard Watcher for Smart-Chips (links / long notes, skips OTPs)
@@ -171,9 +174,15 @@ class MainActivity : AppCompatActivity() {
             settings.mediaPlaybackRequiresUserGesture = false
             settings.allowFileAccess = true
             settings.allowContentAccess = true
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             addJavascriptInterface(MayaNativeBridge(), "MayaNative")
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                    val u = request?.url?.toString().orEmpty()
+                    // Lock WebView to local Maya assets so untrusted external webpages can NEVER access MayaNative bridge!
+                    return !u.startsWith("file:///android_asset/maya/")
+                }
+            }
             webChromeClient = object : WebChromeClient() {
                 override fun onPermissionRequest(request: PermissionRequest?) {
                     request?.grant(request.resources)
@@ -410,6 +419,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 MayaOverlayService.userHidOverlay = false
                 MayaOverlayService.start(this@MainActivity)
+                // Automatically go to Home Screen so "open floating window" works in 1 step!
+                try {
+                    startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: Throwable) {}
             } else {
                 MayaOverlayService.userHidOverlay = true
                 MayaOverlayService.stop(this@MainActivity)
@@ -576,6 +589,19 @@ class MainActivity : AppCompatActivity() {
             webLiveRunning = active
             MayaWakeService.setPausedForLive(active || MayaLiveService.isRunning)
         }
+
+        @JavascriptInterface
+        fun runSmartTask(goal: String): String = actionBrain.executeGoal(goal, 8).toString()
+
+        @JavascriptInterface
+        fun generateLiveStrokes(subject: String): String {
+            val res = actionBrain.generateStrokePaths(subject)
+                ?: return JSONObject().put("ok", false).put("error", "Could not generate strokes").toString()
+            return JSONObject().put("ok", true).put("subject", subject).put("strokes", res.second).toString()
+        }
+
+        @JavascriptInterface
+        fun drawLiveOnScreen(subject: String): String = actionBrain.drawLiveOnScreen(subject).toString()
 
         @JavascriptInterface
         fun sleepMaya(): String {
@@ -774,9 +800,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 },
                 onError = { err ->
-                    val safe = err.replace("'", "")
+                    val safe = JSONObject.quote(err)
                     runOnUiThread {
-                        webView.evaluateJavascript("window.onNativeUpdateError && window.onNativeUpdateError('$safe');", null)
+                        webView.evaluateJavascript("window.onNativeUpdateError && window.onNativeUpdateError($safe);", null)
                     }
                 }
             )

@@ -13,8 +13,8 @@ android {
         applicationId = "com.maya.optical"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40
-        versionName = "4.0.0-LIVE-VISION"
+        versionCode = 42
+        versionName = "4.2.0-HYDROGEN-SOM-DRAW"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
